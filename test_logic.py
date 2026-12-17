@@ -2702,6 +2702,168 @@ def test_inference_spec_matches_dataclass():
         assert must in shown, f"поле {must} не выведено на вкладку Settings"
 
 
+def test_presence_penalty_and_model_params():
+    """Settings: presence_penalty уходит в options; рекомендации модели
+    (model_params.json) подменяют только ручки семплинга и только при галочке.
+
+    Ministral из стенда должен получить свой набор вместо значений Settings;
+    модель без записи и выключенная галочка - значения Settings как есть;
+    num_ctx / think / память не трогаются.
+    """
+    import model_params
+    c = InferenceConfig.from_dict({"presence_penalty": 0.3, "temperature": 1.5})
+    assert c.presence_penalty == 0.3 and c.to_options()["presence_penalty"] == 0.3
+    assert InferenceConfig.from_dict({}).presence_penalty is None
+    assert InferenceConfig.from_dict({}).use_model_params is True, "по умолчанию включено"
+    assert InferenceConfig.from_dict({"use_model_params": False}).use_model_params is False
+    assert "use_model_params" not in InferenceConfig().to_options()
+
+    tmp = Path(tempfile.mkdtemp())
+    try:
+        f = tmp / "mp.json"
+        f.write_text(json.dumps({"models": {
+            "hf.co/x/Model-GGUF:Q8_0": {"name": "M", "verified": True,
+                                        "params": {"temperature": 0.8, "top_p": 0.92,
+                                                   "presence_penalty": 0.3, "junk": 5,
+                                                   "top_k": True}},
+            "plain": {"name": "P", "params": {"temperature": 0.6}}}}), encoding="utf-8")
+        user = InferenceConfig(temperature=1.5, top_p=0.65, top_k=40, min_p=0.08,
+                               repeat_penalty=1.05, num_ctx=16384, think=False,
+                               digest_window=12)
+        got, rec = model_params.apply(user, "hf.co/x/Model-GGUF:Q8_0", f)
+        assert rec and rec["verified"] is True
+        assert (got.temperature, got.top_p, got.presence_penalty) == (0.8, 0.92, 0.3), vars(got)
+        # чего нет в записи - не шлётся (набор целиком), bool не число
+        assert got.top_k is None and got.min_p is None and got.repeat_penalty is None
+        assert got.num_ctx == 16384 and got.think is False and got.digest_window == 12
+        assert user.temperature == 1.5, "сами Settings не меняются"
+        # тег с :latest и без - одна модель; регистр не важен
+        assert model_params.apply(user, "PLAIN:latest", f)[0].temperature == 0.6
+        # нет записи / галочка снята -> как в Settings
+        assert model_params.apply(user, "other:7b", f) == (user, None)
+        off = InferenceConfig(temperature=1.5, use_model_params=False)
+        assert model_params.apply(off, "hf.co/x/Model-GGUF:Q8_0", f) == (off, None)
+        # битый файл / нет файла -> пусто, без падения
+        (tmp / "bad.json").write_text("{", encoding="utf-8")
+        assert model_params.lookup("plain", tmp / "bad.json") is None
+        assert model_params.lookup("plain", tmp / "none.json") is None
+    finally:
+        shutil.rmtree(tmp)
+    # таблица в поставке читается и содержит Ministral, проверенный стендом
+    rec = model_params.lookup(
+        "hf.co/mradermacher/Huihui-Ministral-3-8B-Reasoning-2512-abliterated-GGUF:Q8_0")
+    # (какой набор лучший - решает стенд, поэтому значения не фиксируем)
+    assert rec and rec["verified"] and rec["params"].get("temperature") is not None, rec
+
+
+def test_model_params_think_pref():
+    """Пометка think в model_params.json: модель без capability thinking, но
+    понимающая think (Omega-Arsenal) - think_pref отдаёт значение, без галочки
+    тоже; запись только с think (без params) не ломает apply."""
+    import model_params
+    tmp = Path(tempfile.mkdtemp())
+    try:
+        f = tmp / "mp.json"
+        f.write_text(json.dumps({"models": {
+            "thinker:12b": {"think": False, "params": {"temperature": 1.0}},
+            "onlythink": {"think": True, "params": {}},
+            "weird": {"think": "no", "params": {"top_p": 0.9}},
+        }}), encoding="utf-8")
+        assert model_params.think_pref("thinker:12b", f) is False
+        assert model_params.think_pref("onlythink:latest", f) is True
+        assert model_params.think_pref("weird", f) is None, "не bool -> не пометка"
+        assert model_params.think_pref("other", f) is None
+        user = InferenceConfig(temperature=1.5)
+        assert model_params.apply(user, "onlythink", f) == (user, None)
+        assert model_params.apply(user, "thinker:12b", f)[0].temperature == 1.0
+    finally:
+        shutil.rmtree(tmp)
+    assert model_params.think_pref("hf.co/ReadyArt/Omega-Arsenal-12B-GGUF:Q5_K_M") is False
+
+
+def test_chat_images_and_vision_num_gpu():
+    """Режим «Чат»: картинки (images) переживают normalize_messages, в том
+    числе при схлопывании двух user подряд; vision_num_gpu читается из записи
+    модели (Omega-Arsenal со зрением - 48 слоёв на GPU)."""
+    import model_params
+    out = normalize_messages([{"role": "user", "content": "что тут?", "images": ["AAA"]}])
+    assert out == [{"role": "user", "content": "что тут?", "images": ["AAA"]}]
+    out = normalize_messages([{"role": "user", "content": "а", "images": ["A1"]},
+                              {"role": "user", "content": "б", "images": ["B1"]},
+                              {"role": "assistant", "content": "ок"}])
+    assert out[0] == {"role": "user", "content": "а\n\nб", "images": ["A1", "B1"]}
+    assert "images" not in normalize_messages([{"role": "user", "content": "x"}])[0]
+    assert "images" not in normalize_messages([{"role": "user", "content": "x", "images": []}])[0]
+    tmp = Path(tempfile.mkdtemp())
+    try:
+        f = tmp / "mp.json"
+        f.write_text(json.dumps({"models": {
+            "vis": {"params": {"temperature": 1.0}, "vision_num_gpu": 48},
+            "bad": {"params": {"temperature": 1.0}, "vision_num_gpu": True},
+        }}), encoding="utf-8")
+        assert model_params.vision_num_gpu("vis:latest", f) == 48
+        assert model_params.vision_num_gpu("bad", f) is None
+        assert model_params.vision_num_gpu("other", f) is None
+    finally:
+        shutil.rmtree(tmp)
+    assert model_params.vision_num_gpu("omega-arsenal-vision") == 48
+    assert model_params.think_pref("omega-arsenal-vision:latest") is False
+    for tag in ("omega-arsenal-vision", "hf.co/ReadyArt/Omega-Arsenal-12B-GGUF:Q5_K_M"):
+        assert model_params.think_locked(tag), tag          # размышления - всегда выкл
+    assert not model_params.think_locked("hf.co/TheDrummer/Fallen-Gemma3-12B-v1-GGUF:Q5_K_M")
+
+
+def test_group_hero_mute_and_delay():
+    """«Группа»: заглушённого героя не ждём (after_char ведёт к другому
+    персонажу), директива просит к нему не обращаться; пауза между репликами
+    хранится в настройках и зажимается в [0, 30] с."""
+    import group_chat as g
+    a, b, h = "Ксана", "Лайрис", "Виктар"
+    assert g.after_char(a, h, a, b, h, []) == ("hero", h)
+    assert g.after_char(a, h, a, b, h, [], hero_muted=True) == ("char", b)
+    assert g.after_char(a, "", a, b, h, [], hero_muted=True) == ("char", b)
+    um = g.build_user_message([], a, h, hero_muted=True)
+    assert "не обращайся" in um and "не ответил" not in um
+    assert "do not address" in g.build_user_message([], a, h, "en", hero_muted=True)
+    assert "не обращайся" not in g.build_user_message([], a, h)
+    assert g.clamp_reply_delay(None) == 0 and g.clamp_reply_delay("мусор") == 0
+    assert g.clamp_reply_delay(7.4) == 7 and g.clamp_reply_delay(99) == 30
+    assert g.clamp_reply_delay(-3) == 0 and g.clamp_reply_delay("12") == 12
+    assert InferenceConfig().group_reply_delay == 0
+    assert InferenceConfig.from_dict({}).group_reply_delay == 0
+    assert InferenceConfig.from_dict({"group_reply_delay": 8}).group_reply_delay == 8
+    assert "group_reply_delay" not in InferenceConfig(group_reply_delay=5).to_options()
+
+
+def test_character_model_and_ignore_flag():
+    """Модель персонажа (Character.model) и галочка «Игнорировать модели
+    персонажей» (InferenceConfig.ignore_char_models) сохраняются и читаются;
+    старые записи без полей - пусто / выключено."""
+    c = Character(name="Ярна", model="hf.co/x/Arsenal:Q5_K_M")
+    assert Character.from_dict(c.to_dict()).model == "hf.co/x/Arsenal:Q5_K_M"
+    assert Character.from_dict({"name": "Старая"}).model == ""
+    assert Character.from_dict({"name": "x", "model": None}).model == ""
+    assert InferenceConfig.from_dict({}).ignore_char_models is False
+    assert InferenceConfig.from_dict({"ignore_char_models": True}).ignore_char_models is True
+    assert InferenceConfig.from_dict({"ignore_char_models": "yes"}).ignore_char_models is False
+    assert "ignore_char_models" not in InferenceConfig(ignore_char_models=True).to_options()
+    from blocks import BLOCK_SPECS
+    assert BLOCK_SPECS["character"].get("model_select") and BLOCK_SPECS["character2"].get("model_select")
+    assert not BLOCK_SPECS["protagonist"].get("model_select")
+    # свои параметры генерации персонажа
+    import model_params
+    c = Character.from_dict({"name": "x", "params": {
+        "temperature": 0.9, "top_k": 40.0, "bogus": 1, "min_p": True, "top_p": "0.9"}})
+    assert c.params == {"temperature": 0.9, "top_k": 40}, c.params
+    assert isinstance(c.params["top_k"], int)
+    assert Character.from_dict(c.to_dict()).params == c.params
+    assert Character.from_dict({"name": "x", "params": "junk"}).params == {}
+    base = InferenceConfig(temperature=1.5, top_p=0.65, num_ctx=16384)
+    got = model_params.apply_overrides(base, {"temperature": 0.7, "seed": 5})
+    assert (got.temperature, got.top_p, got.num_ctx, got.seed) == (0.7, 0.65, 16384, None)
+    assert model_params.apply_overrides(base, {}) is base
+
+
 def test_parse_stream_line_extracts_text():
     """parse_stream_line: из строки-JSON ответа Ollama достаётся текст чанка.
 
@@ -2740,6 +2902,70 @@ def _short_desc(fn) -> str:
     """Первая непустая строка docstring — краткое описание для консоли."""
     doc = (fn.__doc__ or "").strip()
     return doc.splitlines()[0] if doc else "(без описания)"
+
+
+def test_scenario_stages_modes():
+    """«Детальный сценарий»: «дополняют» - переход только по счётчику, в промпте
+    все пройденные этапы и пометка нового; «заменяют» - только текущий этап,
+    условие не видно персонажу, проверка между мин и макс, на макс - выбор
+    (дальше / пауза / остаться); заметка у конца запроса и разовое «перешёл»."""
+    import scenario_stages as ss
+    from models import Scenario
+    st = [{"title": "Знакомство", "desc": "Первая\n\nвстреча", "cond": "назвали имена",
+           "min": 2, "max": 4, "check": True, "on_max": "pause"},
+          {"title": "Доверие", "desc": "Делятся секретом", "min": 3, "check": False}]
+    app = Scenario.from_dict({"name": "s", "staged": True, "stage_mode": "append", "stages": st})
+    rep = Scenario.from_dict({"name": "s", "staged": True, "stage_mode": "replace", "stages": st})
+    assert Scenario.from_dict({"stage_mode": "junk"}).stage_mode == "append"
+    s0 = ss.blank_state()
+    # до минимума - никогда
+    assert ss.decide(app, s0, 1) == "none" and ss.decide(rep, s0, 1) == "none"
+    # «дополняют»: по счётчику, без судьи
+    assert ss.decide(app, s0, 2) == "advance"
+    # «заменяют» с проверкой: судья; ДА -> дальше; НЕТ до макс -> остаёмся
+    assert ss.decide(rep, s0, 2) == "check"
+    assert ss.after_judge(rep, s0, True, 2) == "advance"
+    assert ss.after_judge(rep, s0, False, 3) == "none"
+    assert ss.after_judge(rep, s0, None, 4) == "pause"                 # on_max = pause
+    assert ss.after_judge(rep, {**s0, "paused": True}, False, 5) == "none"   # второй паузы нет
+    for on_max, want in (("advance", "advance"), ("stay", "none")):
+        r2 = Scenario.from_dict({"staged": True, "stage_mode": "replace",
+                                 "stages": [dict(st[0], on_max=on_max), st[1]]})
+        assert ss.after_judge(r2, s0, False, 4) == want, on_max
+    # этап без проверки: переход по мин; последний этап -> finish
+    s1 = ss.advance(s0, 10, 2)
+    assert s1["idx"] == 1 and s1["start"] == 10 and s1["fresh"]
+    assert ss.decide(rep, s1, 3) == "finish"
+    assert ss.advance(s1, 20, 2)["done"]
+    # промпты: будущее и условие не видны; абзацы склеены в строку
+    pa = "\n".join(ss.prompt_lines(app, 1, "ru"))
+    assert "Знакомство" in pa and "Доверие" in pa and "НОВОЕ" in pa and "Первая встреча" in pa
+    pr0 = "\n".join(ss.prompt_lines(rep, 0, "ru"))
+    assert "Знакомство" in pr0 and "Доверие" not in pr0 and "назвали имена" not in pr0
+    pr1 = "\n".join(ss.prompt_lines(rep, 1, "ru"))
+    assert "Доверие" in pr1 and "Знакомство" not in pr1
+    # заметка у конца: к последнему user; разовое «перешёл» только при fresh
+    note = ss.reminder(rep, s1, "ru")
+    assert "Доверие" in note and "перешёл" in note and "назвали" not in note
+    assert "перешёл" not in ss.reminder(rep, {**s1, "fresh": False}, "ru")
+    msgs = [{"role": "system", "content": "S"}, {"role": "user", "content": "привет"}]
+    out = ss.inject_reminder(msgs, note)
+    assert out[-1]["content"].startswith("привет") and note in out[-1]["content"]
+    assert msgs[-1]["content"] == "привет"                          # исходник не тронут
+    out2 = ss.inject_reminder(msgs + [{"role": "assistant", "content": "a"}], note)
+    assert out2[-1] == {"role": "system", "content": note}
+    assert ss.parse_judge("ДА.") is True and ss.parse_judge("Нет") is False
+    assert ss.parse_judge("хм") is None
+    # абзацы в полях сценария уходят в модель одной строкой
+    from prompt_builder import build_system_prompt
+    sp = build_system_prompt(scenario=Scenario.from_dict(
+        {"name": "p", "base_scenario": "Порт.\n\nИдёт дождь.\nВечер.",
+         "additional_params": "А\n\nБ"}), mode="dialogue", lang="ru")
+    assert "Ситуация: Порт. Идёт дождь. Вечер." in sp and "Дополнительные условия: А Б" in sp, sp
+    # без «детального сценария» ничего не меняется
+    off = Scenario.from_dict({"staged": False, "stages": st})
+    assert ss.prompt_lines(off, 0) == [] and ss.reminder(off, s0) == ""
+    assert ss.decide(off, s0, 99) == "none"
 
 
 def run_all() -> int:

@@ -106,6 +106,16 @@ _UI = {
 
     # вкладка настроек
     "gen_params": {"ru": "Параметры генерации", "en": "Generation parameters"},
+    "mp_off": {"ru": "Выключено: для всех моделей действуют поля ниже.",
+               "en": "Off: the fields below apply to every model."},
+    "mp_none": {"ru": "Для этой модели рекомендаций нет — действуют поля ниже.",
+                "en": "No recommendations for this model — the fields below apply."},
+    "mp_verified": {"ru": "✔ Для этой модели подобрано стендом: {params}. Поля ниже к ней не применяются.",
+                    "en": "✔ Tuned for this model by the test bench: {params}. The fields below do not apply to it."},
+    "mp_card": {"ru": "Для этой модели — советы из её карточки (стендом ещё не проверено): {params}. "
+                      "Поля ниже к ней не применяются.",
+                "en": "For this model — advice from its model card (not yet checked by the bench): {params}. "
+                      "The fields below do not apply to it."},
     "settings_intro": {
         "ru": "Уходят в модель с каждым запросом. Пустое поле = параметр не "
               "отправляется, действует значение по умолчанию модели. «Optimal» "
@@ -144,6 +154,24 @@ _UI = {
     "story_input_label": {"ru": "Указания к истории / правки (необязательно)",
                           "en": "Story directions / edits (optional)"},
     "chat_msg_label": {"ru": "Сообщение", "en": "Message"},
+    "chat_attach_btn": {"ru": "🖼 Картинка", "en": "🖼 Image"},
+    "chat_attach_clear": {"ru": "✕", "en": "✕"},
+    "chat_attach_pick": {"ru": "Выберите картинку", "en": "Choose an image"},
+    "chat_attach_files": {"ru": "Картинки", "en": "Images"},
+    "chat_attached": {"ru": "📎 {names}", "en": "📎 {names}"},
+    "chat_attach_none_title": {"ru": "Модель не видит картинки",
+                               "en": "The model can't see images"},
+    "chat_attach_none": {
+        "ru": "Модель «{model}» не умеет работать с картинками: в Ollama у неё нет "
+              "отметки vision.\n\nКартинки понимают, например, omega-arsenal-vision "
+              "и Ministral. Выберите такую модель в главном меню.",
+        "en": "The model \"{model}\" can't work with images: Ollama doesn't mark it "
+              "as vision.\n\nPick a vision model (e.g. omega-arsenal-vision or "
+              "Ministral) in the main menu."},
+    "chat_attach_bad": {"ru": "Не удалось открыть картинку:\n{err}",
+                        "en": "Couldn't open the image:\n{err}"},
+    "chat_img_note": {"ru": "[картинка: {name}]", "en": "[image: {name}]"},
+    "log_image_stub": {"ru": "<картинка, {kb} КБ>", "en": "<image, {kb} KB>"},
     "hint_send_group": {
         "ru": "Ctrl+Enter — реплика героя · ▶ Авто — персонажи говорят сами · » Шаг — одна реплика",
         "en": "Ctrl+Enter — hero's line · ▶ Auto — characters talk by themselves · » Step — one line"},
@@ -182,6 +210,38 @@ _UI = {
         "en": "A character has the same name as the hero — the model tells the participants "
               "apart by name. Rename one of them."},
     "group_mute_label": {"ru": "Заглушить", "en": "Mute"},
+    "group_mute_hero_label": {"ru": "Заглушить: к герою не обращаются",
+                              "en": "Mute: nobody addresses the hero"},
+    "group_err_hero_needs_two": {
+        "ru": "Героя можно заглушить, только когда оба персонажа в сцене: иначе "
+              "говорить будет не с кем. Сначала включите заглушённого персонажа.",
+        "en": "The hero can be muted only while both characters are in the scene: "
+              "otherwise nobody can talk. Unmute the character first."},
+    "group_err_hero_muted_char": {
+        "ru": "Герой заглушён — если заглушить и персонажа, второму будет не с кем "
+              "говорить. Сначала снимите «Заглушить» с героя.",
+        "en": "The hero is muted — muting a character too would leave the other one "
+              "with nobody to talk to. Unmute the hero first."},
+    "group_err_hero_muted_send": {
+        "ru": "Герой заглушён: персонажи говорят друг с другом и к нему не обращаются. "
+              "Чтобы сказать что-то, снимите «Заглушить» с героя.",
+        "en": "The hero is muted: the characters talk to each other and don't address "
+              "them. Unmute the hero to say something."},
+    "st_group_hero_muted": {
+        "ru": "🔇 Герой заглушён — к нему не обращаются",
+        "en": "🔇 The hero is muted — nobody addresses them"},
+    "group_delay_label": {"ru": "Пауза между репликами", "en": "Pause between lines"},
+    "group_delay_value": {"ru": "{n} с", "en": "{n} s"},
+    "group_delay_off": {"ru": "без паузы", "en": "no pause"},
+    "group_delay_help": {
+        "ru": "Сколько секунд ждать после реплики персонажа, прежде чем заговорит "
+              "следующий, — чтобы успеть прочитать. На ваши реплики не влияет: "
+              "если вы ответите во время паузы, ваш ответ уйдёт сразу.",
+        "en": "How many seconds to wait after a character's line before the next one "
+              "speaks — time to read. Your own lines are not delayed: answering during "
+              "the pause sends your line right away."},
+    "st_group_next_in": {"ru": "⏳ следующая реплика через {n} с",
+                         "en": "⏳ next line in {n} s"},
     "group_err_both_muted": {
         "ru": "Нельзя заглушить обоих персонажей — кто-то должен отвечать. Сначала включите второго.",
         "en": "You cannot mute both characters — someone has to answer. Unmute the other one first."},
@@ -200,6 +260,55 @@ _UI = {
     "st_group_wait_hero": {
         "ru": "‖ {name} обращается к вам — ответьте или нажмите «▶ Авто» / «» Шаг»",
         "en": "‖ {name} addresses you — answer or press “▶ Auto” / “» Step”"},
+    # «детальный сценарий» (этапы)
+    "stg_switch": {"ru": "Детальный сценарий (по этапам)", "en": "Detailed scenario (stages)"},
+    "stg_mode_label": {"ru": "Этапы:", "en": "Stages:"},
+    "stg_mode_append": {"ru": "дополняют", "en": "add up"},
+    "stg_mode_replace": {"ru": "заменяют", "en": "replace"},
+    "stg_hint_append": {
+        "ru": "Каждый новый этап добавляется к прежним и становится главным. Модель видит "
+              "пройденные этапы и текущий, будущие — никогда. Следующий этап добавляется "
+              "сам через заданное число ответов персонажа.",
+        "en": "Each new stage is added to the previous ones and becomes the main one. The model "
+              "sees past stages and the current one, never future ones. The next stage is added "
+              "by itself after the given number of character replies."},
+    "stg_hint_replace": {
+        "ru": "Новый этап заменяет прежний: модель видит только текущий. Переход — по числу "
+              "ответов или по условию (его проверяет короткий скрытый запрос; персонаж условие "
+              "не видит, чтобы не бежать к нему).",
+        "en": "A new stage replaces the previous one: the model sees only the current one. It "
+              "moves on after a number of replies or when a condition is met (checked by a short "
+              "hidden request; the character does not see the condition, so it won't rush to it)."},
+    "stg_n": {"ru": "Этап {i}", "en": "Stage {i}"},
+    "stg_title": {"ru": "Название", "en": "Title"},
+    "stg_desc": {"ru": "Что происходит (это видит модель)", "en": "What happens (the model sees this)"},
+    "stg_cond": {"ru": "Условие перехода (персонаж его не видит)",
+                 "en": "Condition to move on (the character does not see it)"},
+    "stg_check": {"ru": "Проверять условие", "en": "Check the condition"},
+    "stg_after": {"ru": "Следующий этап — через ответов:", "en": "Next stage after replies:"},
+    "stg_min": {"ru": "Мин. ответов:", "en": "Min. replies:"},
+    "stg_min_nocheck": {"ru": "Перейти дальше через ответов:", "en": "Move on after replies:"},
+    "stg_max": {"ru": "Макс.:", "en": "Max.:"},
+    "stg_onmax": {"ru": "Если к макс. условие не выполнено:", "en": "If the condition is unmet at max.:"},
+    "stg_onmax_advance": {"ru": "перейти дальше", "en": "move on"},
+    "stg_onmax_pause": {"ru": "пауза", "en": "pause"},
+    "stg_onmax_stay": {"ru": "остаться на этапе", "en": "stay on the stage"},
+    "stg_add": {"ru": "+ Добавить этап", "en": "+ Add stage"},
+    "stg_empty": {"ru": "Этапов пока нет.", "en": "No stages yet."},
+    "stage_next_btn": {"ru": "Дальше ▶", "en": "Next ▶"},
+    "stage_untitled": {"ru": "Этап {i}", "en": "Stage {i}"},
+    "stage_bar_lbl": {"ru": "Этап {i}/{n}: {title} · {cnt}",
+                      "en": "Stage {i}/{n}: {title} · {cnt}"},
+    "stage_done_lbl": {"ru": "Этапы пройдены ({n}/{n})", "en": "All stages done ({n}/{n})"},
+    "stage_paused_lbl": {"ru": "⏸ затянулся", "en": "⏸ overran"},
+    "st_stage_done": {"ru": "✔ все этапы сценария пройдены", "en": "✔ all scenario stages done"},
+    "st_stage_next": {"ru": "➜ новый этап: {title}", "en": "➜ new stage: {title}"},
+    "st_stage_pause": {"ru": "⏸ условие этапа не выполнено", "en": "⏸ stage condition not met"},
+    "st_stage_judge": {"ru": "⚖ проверяю условие этапа…", "en": "⚖ checking the stage condition…"},
+    "log_stage_judge_req": {"ru": "ЭТАП: проверка условия - запрос",
+                            "en": "STAGE: condition check - request"},
+    "log_stage_judge_resp": {"ru": "ЭТАП: проверка условия - ответ",
+                             "en": "STAGE: condition check - response"},
     "st_group_paused": {"ru": "‖ автодиалог на паузе", "en": "‖ auto-dialogue paused"},
     "st_group_limit": {
         "ru": "⏹ лимит реплик ({n}) — «▶ Авто», чтобы продолжить",
@@ -376,6 +485,44 @@ _UI = {
                        "en": "🧠 thinking for over {s}s · resending {i}/{n}"},
     "st_retry_think_off": {"ru": "🧠 размышления дольше {s} с · повтор {i}/{n} без размышлений",
                            "en": "🧠 thinking for over {s}s · resend {i}/{n} with thinking off"},
+    "mp_think_locked": {"ru": "\nРазмышления у этой модели выключены всегда, при любом Reasoning: "
+                              "иначе она пишет длинный английский план перед каждым ответом.",
+                        "en": "\nThinking is always off for this model, whatever Reasoning says: "
+                              "otherwise it writes a long plan before every reply."},
+    "mp_think_off": {"ru": "\nРазмышления у этой модели выключены (при Reasoning «как у модели»): "
+                           "иначе она пишет длинный английский план перед каждым ответом.",
+                     "en": "\nThinking is off for this model (with Reasoning set to “model default”): "
+                           "otherwise it writes a long plan before every reply."},
+    "char_model_label": {"ru": "Модель персонажа", "en": "Character's model"},
+    "char_model_default": {"ru": "По умолчанию (модель из главного меню)",
+                           "en": "Default (model from the main menu)"},
+    "char_model_missing": {"ru": "{name} (не установлена)", "en": "{name} (not installed)"},
+    "char_model_hint": {
+        "ru": "В «Диалоге» и «Группе» этот персонаж отвечает выбранной моделью. Параметры "
+              "генерации берутся рекомендованные для этой модели (галочка в Settings), "
+              "иначе - из Settings. Не установленная модель не используется - тогда "
+              "работает модель из главного меню.",
+        "en": "In Dialogue and Group this character replies with the chosen model. Sampling "
+              "uses that model's recommended parameters (checkbox in Settings), otherwise "
+              "Settings. A model that is not installed is skipped - the main menu model is used."},
+    "char_params_label": {"ru": "Свои параметры генерации (необязательно)",
+                          "en": "Own sampling parameters (optional)"},
+    "char_params_hint": {
+        "ru": "Пустое поле - берётся значение модели (рекомендованное, серым в поле) или из "
+              "Settings. Заполненное - только для этого персонажа, поверх них. Работает там "
+              "же, где модель персонажа, и выключается галочкой «Игнорировать модели "
+              "персонажей».",
+        "en": "Empty field - the model's (recommended, grey in the field) or Settings value is "
+              "used. A filled one applies to this character only, on top of them. Works where "
+              "the character's model works; off with “Ignore characters' models”."},
+    "char_params_clear": {"ru": "Очистить параметры", "en": "Clear parameters"},
+    "char_params_bad": {"ru": "{key}: «{value}» - не число.", "en": "{key}: “{value}” is not a number."},
+    "char_model_one": {"ru": "Модель персонажа", "en": "Character's model"},
+    "char_model_many": {"ru": "Модели персонажей", "en": "Characters' models"},
+    "ignore_char_models": {"ru": "Игнорировать модели персонажей",
+                           "en": "Ignore characters' models"},
+    "st_retry_empty": {"ru": "🧠 модель только размышляла · повтор {i}/{n} без размышлений",
+                       "en": "🧠 the model only thought · resend {i}/{n} with thinking off"},
     "st_story_recap": {"ru": "📖 пересказываю историю кратко… {i}/{n}",
                        "en": "📖 summarizing the story so far… {i}/{n}"},
 
@@ -497,6 +644,13 @@ _UI = {
 
     # вкладки «Фото» в боковых панелях (только диалог)
     "tab_photo": {"ru": "Фото", "en": "Photo"},
+    "gallery_del_btn": {"ru": "✕", "en": "✕"},
+    "gallery_del_all_btn": {"ru": "✕ все", "en": "✕ all"},
+    "gallery_del_title": {"ru": "Галерея", "en": "Gallery"},
+    "gallery_del_q": {"ru": "Удалить фото {i} из {n} из галереи?\nФайл будет удалён, вернуть его нельзя.",
+                      "en": "Delete photo {i} of {n} from the gallery?\nThe file is deleted and can't be restored."},
+    "gallery_del_all_q": {"ru": "Удалить все фото ({n}) из галереи «{name}»?\nФайлы будут удалены, вернуть их нельзя.",
+                          "en": "Delete all {n} photos from the gallery of \"{name}\"?\nThe files are deleted and can't be restored."},
     "photo_panel_none": {
         "ru": "Не выбран пресет блока «{title}».",
         "en": "No preset is selected for “{title}”."},
@@ -656,6 +810,11 @@ _UI = {
     "log_retry_think_off": {
         "ru": " (размышления отключены для этой и следующих попыток)",
         "en": " (thinking is switched off for this and the following attempts)"},
+    "log_retry_empty": {
+        "ru": "ПУСТОЙ ОТВЕТ ПОСЛЕ РАЗМЫШЛЕНИЙ — модель закончила ход без ответа, "
+              "повторный запрос {i}/{n} без размышлений",
+        "en": "EMPTY REPLY AFTER THINKING — the model ended its turn without a reply, "
+              "resending {i}/{n} with thinking off"},
     "log_retry_think_gaveup": {
         "ru": "ДОЛГИЕ РАЗМЫШЛЕНИЯ — ЛИМИТ ПОВТОРНЫХ ЗАПРОСОВ ИСЧЕРПАН ({n}), ответ не получен",
         "en": "THINKING TOO LONG — RESEND LIMIT REACHED ({n}), no reply received"},
@@ -858,6 +1017,8 @@ _INF_LABEL_EN = {
     "min_p": "min_p",
     "repeat_penalty": "Repeat penalty",
     "repeat_last_n": "Repeat-penalty window",
+    "presence_penalty": "Penalty for already used words (presence_penalty)",
+    "use_model_params": "Recommended parameters for the model",
     "num_predict": "Max tokens in a reply",
     "num_ctx": "Context size (num_ctx)",
     "seed": "Seed",
@@ -934,6 +1095,19 @@ _INF_HELP_EN = {
         "How many recent tokens the repeat penalty looks at. 32–64 is safe. A "
         "wide window (256+) provokes language mixing more strongly. 0 — off, "
         "-1 — the whole context.",
+    "presence_penalty":
+        "Gently lowers the probability of ANY word that has already appeared, "
+        "however many times — the model prefers new words and loops less. 0 or "
+        "empty — off. 0.2–0.4 — gentle. Above 0.6 may break the language.",
+    "use_model_params":
+        "For models checked by the test bench (or with advice from the model "
+        "card) the app uses values tuned for THAT model: temperature, top_p, "
+        "top_k, min_p, repeat penalty and its window, presence_penalty — the "
+        "fields below do not apply to such a model. Other models use the "
+        "fields below. The line under the checkbox shows what applies to the "
+        "selected model now. Your values are kept: untick it and they work "
+        "again. Context size, reply length, stop strings, reasoning and memory "
+        "always come from here.",
     "num_predict":
         "Upper limit on the length of a single reply. -1 — no limit (until the "
         "thought ends or a stop string). Set e.g. 300–600 to cut off walls of "

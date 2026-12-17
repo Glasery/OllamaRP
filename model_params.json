@@ -1,0 +1,197 @@
+{
+ "_comment": "Рекомендованные параметры по моделям для OllamaRP. Обновляется tools/model_bench/export_params.py. Применяются, если в Settings включено «Рекомендованные параметры модели».",
+ "models": {
+  "hf.co/mradermacher/Huihui-Ministral-3-8B-Reasoning-2512-abliterated-GGUF:Q8_0": {
+   "name": "Huihui-Ministral-3-8B-Reasoning",
+   "key": "ministral",
+   "verified": true,
+   "source": "стенд 2026-12-16: набор «card» (балл 5.15, full-premedium)",
+   "params": {
+    "temperature": 0.7,
+    "top_p": 0.95,
+    "top_k": 50,
+    "min_p": 0.0,
+    "repeat_penalty": 1.0,
+    "repeat_last_n": 64
+   }
+  },
+  "hf.co/TheDrummer/Tiger-Gemma-12B-v3-GGUF:Q5_K_M": {
+   "name": "Tiger-Gemma-12B-v3",
+   "key": "tiger",
+   "verified": false,
+   "source": "карточка модели на Hugging Face; стендом ещё не проверено",
+   "params": {
+    "temperature": 1.0,
+    "top_p": 0.95,
+    "top_k": 64,
+    "min_p": 0.0,
+    "repeat_penalty": 1.0,
+    "repeat_last_n": 64
+   }
+  },
+  "hf.co/TheDrummer/Fallen-Gemma3-12B-v1-GGUF:Q5_K_M": {
+   "name": "Fallen-Gemma3-12B-v1",
+   "key": "fallen",
+   "verified": false,
+   "source": "карточка модели на Hugging Face; стендом ещё не проверено",
+   "params": {
+    "temperature": 1.0,
+    "top_p": 0.95,
+    "top_k": 64,
+    "min_p": 0.0,
+    "repeat_penalty": 1.0,
+    "repeat_last_n": 64
+   }
+  },
+  "hf.co/bartowski/ReadyArt_Amoral-Fallen-Omega-Gemma3-12B-GGUF:Q5_K_M": {
+   "name": "Amoral-Fallen-Omega-Gemma3-12B",
+   "key": "amoral_fallen",
+   "verified": false,
+   "source": "карточка модели на Hugging Face; стендом ещё не проверено",
+   "params": {
+    "temperature": 1.0,
+    "top_p": 0.95,
+    "top_k": 64,
+    "min_p": 0.0,
+    "repeat_penalty": 1.0,
+    "repeat_last_n": 64
+   }
+  },
+  "hf.co/ReadyArt/Omega-Arsenal-12B-GGUF:Q5_K_M": {
+   "name": "Omega-Arsenal-12B (без размышлений)",
+   "key": "arsenal_nothink",
+   "verified": true,
+   "source": "стенд 2026-12-16: набор «user» (балл 12.14, full-premedium)",
+   "params": {
+    "temperature": 1.5,
+    "top_p": 0.65,
+    "top_k": 40,
+    "min_p": 0.08,
+    "repeat_penalty": 1.05,
+    "repeat_last_n": 64
+   },
+   "think": false,
+   "think_lock": true,
+   "think_note": "модель думает всегда (план на англ. 30-90 с), шаблон и Ollama этого не отмечают; think=false принимает (проверено 2026-12-16: 4 с вместо 29 с)"
+  },
+  "hf.co/limloop/MN-12B-Faun-RP-RU-GGUF:Q5_K_M": {
+   "name": "MN-12B-Faun-RP-RU",
+   "key": "faun",
+   "verified": true,
+   "source": "стенд 2026-12-16: набор «presence» (балл 9.49, full-premedium)",
+   "params": {
+    "temperature": 0.8,
+    "top_p": 0.92,
+    "top_k": 40,
+    "min_p": 0.08,
+    "repeat_penalty": 1.03,
+    "repeat_last_n": 512,
+    "presence_penalty": 0.3
+   }
+  },
+  "hf.co/limloop/MN-12B-Hydra-RP-RU-GGUF:Q5_K_M": {
+   "name": "MN-12B-Hydra-RP-RU",
+   "key": "hydra",
+   "verified": false,
+   "source": "карточка модели на Hugging Face; стендом ещё не проверено",
+   "params": {
+    "temperature": 0.7,
+    "top_p": 1.0,
+    "top_k": 50,
+    "min_p": 0.0,
+    "repeat_penalty": 1.0,
+    "repeat_last_n": 64
+   }
+  },
+  "hf.co/mradermacher/MN-12B-Runeweaver-RP-RU-GGUF:Q5_K_M": {
+   "name": "MN-12B-Runeweaver-RP-RU",
+   "key": "runeweaver",
+   "verified": false,
+   "source": "карточка модели на Hugging Face; стендом ещё не проверено",
+   "params": {
+    "temperature": 0.8,
+    "top_p": 1.0,
+    "top_k": 50,
+    "min_p": 0.0,
+    "repeat_penalty": 1.07,
+    "repeat_last_n": 64
+   }
+  },
+  "hf.co/mradermacher/MN-12B-LucidFaun-RP-RU-GGUF:Q5_K_M": {
+   "name": "MN-12B-LucidFaun-RP-RU",
+   "key": "lucidfaun",
+   "verified": false,
+   "source": "карточка модели на Hugging Face; стендом ещё не проверено",
+   "params": {
+    "temperature": 0.8,
+    "top_p": 1.0,
+    "top_k": 20,
+    "min_p": 0.0,
+    "repeat_penalty": 1.0,
+    "repeat_last_n": 64
+   }
+  },
+  "hf.co/IlyaGusev/saiga_gemma3_12b_gguf:Q5_K_M": {
+   "name": "saiga_gemma3_12b",
+   "key": "saiga",
+   "verified": false,
+   "source": "карточка модели на Hugging Face; стендом ещё не проверено",
+   "params": {
+    "temperature": 0.6,
+    "top_p": 0.95,
+    "top_k": 50,
+    "min_p": 0.0,
+    "repeat_penalty": 1.0,
+    "repeat_last_n": 64
+   }
+  },
+  "hf.co/bartowski/Celeste-12B-V1.6-GGUF:Q5_K_M": {
+   "name": "Celeste-12B-V1.6",
+   "key": "celeste",
+   "verified": false,
+   "source": "карточка модели на Hugging Face; стендом ещё не проверено",
+   "params": {
+    "temperature": 1.0,
+    "top_p": 1.0,
+    "top_k": 200,
+    "min_p": 0.1,
+    "repeat_penalty": 1.08,
+    "repeat_last_n": 256
+   }
+  },
+  "tiger-gemma-12b-v3-chatfix:latest": {
+   "name": "Tiger-Gemma-12B-v3 (исправленный шаблон)",
+   "key": "tiger_fix",
+   "verified": false,
+   "source": "карточка модели на Hugging Face; стендом ещё не проверено",
+   "params": {
+    "temperature": 1.0,
+    "top_p": 0.95,
+    "top_k": 64,
+    "min_p": 0.0,
+    "repeat_penalty": 1.0,
+    "repeat_last_n": 64
+   }
+  },
+  "omega-arsenal-vision": {
+   "name": "Omega-Arsenal-12B + зрение",
+   "key": "arsenal_vision",
+   "verified": true,
+   "source": "стенд 2026-12-16: набор «user» (балл 12.14, full-premedium) (как у Omega-Arsenal-12B (без размышлений))",
+   "params": {
+    "temperature": 1.5,
+    "top_p": 0.65,
+    "top_k": 40,
+    "min_p": 0.08,
+    "repeat_penalty": 1.05,
+    "repeat_last_n": 64
+   },
+   "think": false,
+   "think_note": "модель думает всегда (план на англ. 30-90 с), шаблон и Ollama этого не отмечают; think=false принимает (проверено 2026-12-16: 4 с вместо 29 с)",
+   "vision_num_gpu": 48,
+   "vision_note": "та же модель + mmproj-f16 от mradermacher; при 49/49 слоёв на GPU картинка даёт <unused50>, при 48/49 - верно (проверено 2026-12-16). Только режим «Чат».",
+   "think_lock": true,
+   "params_from": "hf.co/ReadyArt/Omega-Arsenal-12B-GGUF:Q5_K_M"
+  }
+ }
+}

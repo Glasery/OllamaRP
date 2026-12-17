@@ -171,12 +171,19 @@ def normalize_messages(messages: list) -> list:
     for m in messages:
         role = m.get("role", "")
         content = m.get("content", "") or ""
+        imgs = [i for i in (m.get("images") or []) if i]   # base64-картинки (режим «Чат»)
         if out and out[-1]["role"] == role:
             prev = out[-1]["content"]
             sep = "\n\n" if prev and content else ""
-            out[-1] = {"role": role, "content": prev + sep + content}
+            merged = {"role": role, "content": prev + sep + content}
+            if out[-1].get("images") or imgs:
+                merged["images"] = list(out[-1].get("images") or []) + imgs
+            out[-1] = merged
         else:
-            out.append({"role": role, "content": content})
+            d = {"role": role, "content": content}
+            if imgs:
+                d["images"] = imgs
+            out.append(d)
     return out
 
 

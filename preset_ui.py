@@ -21,10 +21,12 @@ import customtkinter as ctk
 
 import dynamic_memory
 import i18n
+import model_params
 import photos
+import scenario_stages
 from i18n import t
 from blocks import BLOCK_SPECS
-from ollama_client import chat_stream, OllamaError
+from ollama_client import chat_stream, list_models, OllamaError
 from prompt_builder import build_field_generation_messages
 
 TEXTBOX_HEIGHT = 150
@@ -41,6 +43,10 @@ MEDIA_BTN_W = 190           # ширина кнопки добавления/в�
 PAD_TIGHT = 4
 PAD = 8
 PAD_SEC = 16
+
+
+def clean_params_of(obj) -> dict:
+    return model_params.clean_params(getattr(obj, "params", None)) if obj is not None else {}
 
 
 class _ModalToplevel(ctk.CTkToplevel):
@@ -268,8 +274,16 @@ class PresetEditDialog(_ModalToplevel):
             widget.pack(fill="x")
             self._widgets[attr] = (widget, wtype)
 
+        self._model_menu = None
+        if self.spec.get("model_select"):
+            self._build_model_select(frame, obj)
+
         if self.spec.get("dynamic_memory"):
             self._build_dynamic_memory(frame, obj)
+
+        self._stg_on = None
+        if self.spec.get("stages"):
+            self._build_stages(frame, obj)
 
         bar = ctk.CTkFrame(self, fg_color="transparent")
         bar.pack(fill="x", padx=PAD_SEC, pady=(0, PAD_SEC))
@@ -292,6 +306,14 @@ class PresetEditDialog(_ModalToplevel):
             values["dyn_readonly"] = self._dyn_state == "read"
             values["dyn_memory"] = self._dyn_text_to_save()
             values["dyn_prompt"] = self._dyn_prompt
+        if self._model_menu is not None:
+            values["model"] = self._model_choices.get(self._model_menu.get(), "")
+            params = self._params_to_save()
+            if params is None:
+                return
+            values["params"] = params
+        if self._stg_on is not None:
+            values.update(self._stages_to_save())
         if self.spec.get("photo") and self._store is not None:
             values["photo"] = self._photo_name
             values["gallery"] = list(self._gallery.names)
@@ -305,6 +327,257 @@ class PresetEditDialog(_ModalToplevel):
             obj.id = self._base.id            # правка на месте, не дубль
         self.result = obj
         self._close()
+
+    # --- «детальный сценарий» (этапы) ---------------------------------------------
+    _ON_MAX_KEYS = ("advance", "pause", "stay")
+
+    def _build_stages(self, frame, obj):
+        """Галочка «Детальный сценарий», выбор «этапы дополняют / заменяют» и
+        список этапов. Строки этапов перестраиваются целиком при любом
+        изменении структуры (значения сначала собираются из полей)."""
+        self._stg_data = [dict(s) for s in (getattr(obj, "stages", None) or [])]
+        self._stg_mode = scenario_stages.clean_mode(getattr(obj, "stage_mode", "append"))
+        self._stg_rows = []
+        self._stg_on = tk.BooleanVar(value=bool(getattr(obj, "staged", False)))
+        ctk.CTkSwitch(frame, text=t("stg_switch"), variable=self._stg_on,
+                      command=self._stg_toggle).pack(anchor="w", pady=(PAD_SEC, PAD_TIGHT))
+        self._stg_box = ctk.CTkFrame(frame, fg_color="transparent")
+        self._stg_anchor = ctk.CTkFrame(frame, fg_color="transparent", height=1)
+        self._stg_anchor.pack(fill="x")
+        top = ctk.CTkFrame(self._stg_box, fg_color="transparent")
+        top.pack(fill="x")
+        ctk.CTkLabel(top, text=t("stg_mode_label")).pack(side="left", padx=(0, PAD_TIGHT))
+        self._stg_mode_labels = {"append": t("stg_mode_append"), "replace": t("stg_mode_replace")}
+        self._stg_seg = ctk.CTkSegmentedButton(
+            top, values=list(self._stg_mode_labels.values()), command=self._stg_mode_changed)
+        self._stg_seg.set(self._stg_mode_labels[self._stg_mode])
+        self._stg_seg.pack(side="left")
+        self._stg_hint = ctk.CTkLabel(self._stg_box, text="", anchor="w", justify="left",
+                                      wraplength=480, text_color="gray")
+        self._stg_hint.pack(fill="x", pady=(PAD_TIGHT, 0))
+        self._stg_list = ctk.CTkFrame(self._stg_box, fg_color="transparent")
+        self._stg_list.pack(fill="x")
+        ctk.CTkButton(self._stg_box, text=t("stg_add"), width=150,
+                      command=self._stg_add).pack(anchor="w", pady=(PAD_TIGHT, 0))
+        self._stg_render()
+        self._stg_toggle()
+
+    def _stg_toggle(self):
+        if self._stg_on.get():
+            self._stg_box.pack(fill="x", after=self._stg_anchor)
+        else:
+            self._stg_box.pack_forget()
+
+    def _stg_mode_changed(self, label):
+        self._stg_harvest()
+        self._stg_mode = next(k for k, v in self._stg_mode_labels.items() if v == label)
+        self._stg_render()
+
+    def _stg_add(self):
+        self._stg_harvest()
+        self._stg_data.append(scenario_stages.clean_stage({}))
+        self._stg_render()
+
+    def _stg_move(self, i, d):
+        self._stg_harvest()
+        j = i + d
+        if 0 <= j < len(self._stg_data):
+            self._stg_data[i], self._stg_data[j] = self._stg_data[j], self._stg_data[i]
+            self._stg_render()
+
+    def _stg_del(self, i):
+        self._stg_harvest()
+        del self._stg_data[i]
+        self._stg_render()
+
+    def _stg_check_changed(self):
+        self._stg_harvest()
+        self._stg_render()
+
+    def _stg_harvest(self):
+        """Значения из полей -> self._stg_data."""
+        for i, w in enumerate(self._stg_rows):
+            d = self._stg_data[i]
+            d["title"] = w["title"].get().strip()
+            d["desc"] = w["desc"].get("1.0", "end").strip()
+            d["min"] = w["min"].get().strip()
+            if "cond" in w:
+                d["cond"] = w["cond"].get("1.0", "end").strip()
+                d["check"] = bool(w["check"].get())
+            if "max" in w:
+                d["max"] = w["max"].get().strip()
+                lbl = w["on_max"].get()
+                d["on_max"] = next((k for k in self._ON_MAX_KEYS
+                                    if t(f"stg_onmax_{k}") == lbl), "advance")
+
+    def _stg_render(self):
+        for child in self._stg_list.winfo_children():
+            child.destroy()
+        self._stg_rows = []
+        replace = self._stg_mode == "replace"
+        self._stg_hint.configure(text=t("stg_hint_replace" if replace else "stg_hint_append"))
+        n = len(self._stg_data)
+        for i, raw in enumerate(self._stg_data):
+            d = scenario_stages.clean_stage(raw)
+            d["min"] = raw.get("min", d["min"])
+            d["max"] = raw.get("max", d["max"])
+            box = ctk.CTkFrame(self._stg_list, border_width=1, border_color="gray40")
+            box.pack(fill="x", pady=(PAD_TIGHT, 0))
+            head = ctk.CTkFrame(box, fg_color="transparent")
+            head.pack(fill="x", padx=PAD_TIGHT, pady=(PAD_TIGHT, 0))
+            ctk.CTkLabel(head, text=t("stg_n", i=i + 1),
+                         font=ctk.CTkFont(weight="bold")).pack(side="left")
+            for txt, cmd, ok in (("✕", lambda k=i: self._stg_del(k), True),
+                                 ("▼", lambda k=i: self._stg_move(k, 1), i < n - 1),
+                                 ("▲", lambda k=i: self._stg_move(k, -1), i > 0)):
+                ctk.CTkButton(head, text=txt, width=26, height=22, fg_color="gray30",
+                              hover_color="gray40", command=cmd,
+                              state="normal" if ok else "disabled").pack(side="right", padx=(2, 0))
+            w = {}
+            body = ctk.CTkFrame(box, fg_color="transparent")
+            body.pack(fill="x", padx=PAD_TIGHT, pady=PAD_TIGHT)
+            ctk.CTkLabel(body, text=t("stg_title"), anchor="w").pack(fill="x")
+            w["title"] = ctk.CTkEntry(body)
+            w["title"].insert(0, d["title"])
+            w["title"].pack(fill="x")
+            ctk.CTkLabel(body, text=t("stg_desc"), anchor="w").pack(fill="x", pady=(PAD_TIGHT, 0))
+            w["desc"] = ctk.CTkTextbox(body, height=70, wrap="word")
+            w["desc"].insert("1.0", d["desc"])
+            w["desc"].pack(fill="x")
+            if replace:
+                ctk.CTkLabel(body, text=t("stg_cond"), anchor="w").pack(fill="x", pady=(PAD_TIGHT, 0))
+                w["cond"] = ctk.CTkTextbox(body, height=50, wrap="word")
+                w["cond"].insert("1.0", d["cond"])
+                w["cond"].pack(fill="x")
+                w["check"] = tk.BooleanVar(value=d["check"])
+                ctk.CTkCheckBox(body, text=t("stg_check"), variable=w["check"],
+                                command=self._stg_check_changed).pack(anchor="w", pady=(PAD_TIGHT, 0))
+            nums = ctk.CTkFrame(body, fg_color="transparent")
+            nums.pack(fill="x", pady=(PAD_TIGHT, 0))
+            checked = replace and d["check"]
+            min_lbl = ("stg_min" if checked else "stg_min_nocheck") if replace else "stg_after"
+            ctk.CTkLabel(nums, text=t(min_lbl)).pack(side="left")
+            w["min"] = ctk.CTkEntry(nums, width=50)
+            w["min"].insert(0, str(d["min"]))
+            w["min"].pack(side="left", padx=(PAD_TIGHT, PAD))
+            if checked:
+                ctk.CTkLabel(nums, text=t("stg_max")).pack(side="left")
+                w["max"] = ctk.CTkEntry(nums, width=50)
+                w["max"].insert(0, str(d["max"]))
+                w["max"].pack(side="left", padx=(PAD_TIGHT, 0))
+                row = ctk.CTkFrame(body, fg_color="transparent")
+                row.pack(fill="x", pady=(PAD_TIGHT, 0))
+                ctk.CTkLabel(row, text=t("stg_onmax")).pack(side="left", padx=(0, PAD_TIGHT))
+                w["on_max"] = ctk.CTkOptionMenu(
+                    row, width=170, values=[t(f"stg_onmax_{k}") for k in self._ON_MAX_KEYS])
+                w["on_max"].set(t(f"stg_onmax_{d['on_max']}"))
+                w["on_max"].pack(side="left")
+            self._stg_rows.append(w)
+        if not n:
+            ctk.CTkLabel(self._stg_list, text=t("stg_empty"), text_color="gray",
+                         anchor="w").pack(fill="x", pady=(PAD_TIGHT, 0))
+
+    def _stages_to_save(self):
+        self._stg_harvest()
+        return {"staged": bool(self._stg_on.get()), "stage_mode": self._stg_mode,
+                "stages": scenario_stages.clean_stages(self._stg_data)}
+
+    # --- модель персонажа -------------------------------------------------------
+    def _build_model_select(self, frame, obj):
+        """Выбор модели, закреплённой за персонажем: «по умолчанию» (= из
+        главного меню) или одна из установленных в Ollama. Закреплённая, но
+        уже удалённая модель остаётся в списке с пометкой - чтобы сохранение
+        карточки молча её не сбросило."""
+        cur = (getattr(obj, "model", "") or "") if obj is not None else ""
+        try:
+            installed = list_models()
+        except OllamaError:
+            installed = []
+        default = t("char_model_default")
+        self._model_choices = {default: ""}
+        for m in installed:
+            self._model_choices[m] = m
+        if cur and cur not in installed:
+            self._model_choices[t("char_model_missing", name=cur)] = cur
+        ctk.CTkLabel(frame, text=t("char_model_label"), anchor="w").pack(
+            fill="x", pady=(PAD_SEC, PAD_TIGHT))
+        self._model_menu = ctk.CTkOptionMenu(
+            frame, values=list(self._model_choices), width=470, dynamic_resizing=False,
+            command=lambda _v: self._refresh_param_hints())
+        sel = next((lbl for lbl, m in self._model_choices.items() if m == cur), default)
+        self._model_menu.set(sel)
+        self._model_menu.pack(anchor="w")
+        ctk.CTkLabel(frame, text=t("char_model_hint"), anchor="w",
+                     justify="left", wraplength=470, text_color="gray",
+                     font=ctk.CTkFont(size=11)).pack(fill="x", pady=(PAD_TIGHT, 0))
+        self._build_param_fields(frame, obj)
+
+    def _build_param_fields(self, frame, obj):
+        """Свои параметры генерации персонажа: пустое поле - значение модели
+        (рекомендованное) или Settings; в подсказке поля - что будет взято."""
+        cur = clean_params_of(obj)
+        ctk.CTkLabel(frame, text=t("char_params_label"), anchor="w").pack(
+            fill="x", pady=(PAD_SEC, PAD_TIGHT))
+        grid = ctk.CTkFrame(frame, fg_color="transparent")
+        grid.pack(fill="x")
+        self._param_entries = {}
+        for i, key in enumerate(model_params.SAMPLING_KEYS):
+            r, c = divmod(i, 2)
+            ctk.CTkLabel(grid, text=key, anchor="w", width=120).grid(
+                row=r, column=c * 2, sticky="w", padx=(0 if c == 0 else 16, 6), pady=2)
+            e = ctk.CTkEntry(grid, width=100)
+            if key in cur:
+                e.insert(0, f"{cur[key]:g}")
+            e.grid(row=r, column=c * 2 + 1, sticky="w", pady=2)
+            self._param_entries[key] = e
+        ctk.CTkButton(frame, text=t("char_params_clear"), width=MEDIA_BTN_W + 20,
+                      fg_color="gray30", hover_color="gray40",
+                      command=self._clear_params).pack(anchor="w", pady=(PAD_TIGHT, 0))
+        ctk.CTkLabel(frame, text=t("char_params_hint"), anchor="w",
+                     justify="left", wraplength=470, text_color="gray",
+                     font=ctk.CTkFont(size=11)).pack(fill="x", pady=(PAD_TIGHT, 0))
+        self._refresh_param_hints()
+
+    def _refresh_param_hints(self):
+        """Подсказки в пустых полях: значение из записи выбранной модели
+        (model_params.json) или «Settings»."""
+        if not getattr(self, "_param_entries", None):
+            return
+        model = self._model_choices.get(self._model_menu.get(), "")
+        if not model:
+            model = getattr(self.master, "model_var", None)
+            model = model.get() if model is not None else ""
+        rec = model_params.lookup(model) if model else None
+        p = (rec or {}).get("params") or {}
+        for key, e in self._param_entries.items():
+            hint = f"{p[key]:g}" if key in p else ("-" if rec else "Settings")
+            if e.get():
+                continue
+            e.configure(placeholder_text=hint)
+
+    def _clear_params(self):
+        for e in self._param_entries.values():
+            e.delete(0, "end")
+        self.focus_set()
+        self._refresh_param_hints()
+
+    def _params_to_save(self):
+        """dict своих параметров или None (ошибка ввода - уже показана)."""
+        out = {}
+        for key, e in self._param_entries.items():
+            txt = e.get().strip().replace(",", ".")
+            if not txt:
+                continue
+            try:
+                v = float(txt)
+                if key in model_params.INT_KEYS:
+                    v = int(v)
+            except ValueError:
+                messagebox.showwarning(t("char_params_label"),
+                                       t("char_params_bad", key=key, value=txt), parent=self)
+                return None
+            out[key] = v
+        return out
 
     # --- динамическая память (только персонаж-собеседник) -------------------
     def _build_dynamic_memory(self, frame, obj):

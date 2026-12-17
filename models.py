@@ -11,7 +11,9 @@ from typing import Optional
 import uuid
 
 from dynamic_memory import DYN_MEMORY_LIMIT, clamp_limit
-from group_chat import AUTO_TURNS_DEFAULT, clamp_turns, REPLY_LEN_DEFAULT, clamp_reply_len
+from model_params import clean_params
+from group_chat import (AUTO_TURNS_DEFAULT, clamp_turns, REPLY_LEN_DEFAULT, clamp_reply_len,
+                        REPLY_DELAY_DEFAULT, clamp_reply_delay)
 
 
 def _new_id() -> str:
@@ -64,6 +66,13 @@ class Character:
                                   # см. dynamic_memory.DYN_RULES); формат ответа добавляется всегда
     dyn_memory: str = ""         # её текст: самое важное, что с персонажем случилось;
                                   # подставляется в его блок промпта, обновляется приложением
+    model: str = ""              # МОДЕЛЬ персонажа (тег Ollama); "" - из главного меню.
+                                  # Работает в «Диалоге» и «Группе», если не стоит галочка
+                                  # «Игнорировать модели персонажей» (InferenceConfig)
+    params: dict = field(default_factory=dict)   # СВОИ параметры генерации персонажа
+                                  # (temperature, top_p, ...; см. model_params.SAMPLING_KEYS):
+                                  # поверх рекомендованных для модели / Settings, только
+                                  # заданные ключи; там же, где работает model
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -78,6 +87,8 @@ class Character:
         kwargs["dyn_prompt"] = _s(d.get("dyn_prompt"))
         kwargs["dyn_readonly"] = d.get("dyn_readonly") is True
         kwargs["dyn_memory"] = _s(d.get("dyn_memory")) if isinstance(d.get("dyn_memory"), str) else ""
+        kwargs["model"] = _s(d.get("model")).strip()
+        kwargs["params"] = clean_params(d.get("params"))
         kwargs["gallery"] = _str_list(d.get("gallery"))
         kwargs["emotes"] = _str_list(d.get("emotes"))
         # typical_phrases заменило неиспользовавшееся first_message; старые
@@ -139,14 +150,22 @@ class Scenario:
     name: str = ""
     base_scenario: str = ""
     additional_params: str = ""
+    # «Детальный сценарий» (этапы, см. scenario_stages): по умолчанию выключен
+    staged: bool = False
+    stage_mode: str = "append"         # "append" этапы дополняют / "replace" заменяют
+    stages: list = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return asdict(self)
 
     @staticmethod
     def from_dict(d: dict) -> "Scenario":
+        from scenario_stages import clean_mode, clean_stages
         keys = ("id", "name", "base_scenario", "additional_params")
-        return Scenario(**{**{k: _s(d.get(k)) for k in keys}, "id": _id(d.get("id"))})
+        return Scenario(**{**{k: _s(d.get(k)) for k in keys}, "id": _id(d.get("id")),
+                           "staged": bool(d.get("staged", False)),
+                           "stage_mode": clean_mode(d.get("stage_mode")),
+                           "stages": clean_stages(d.get("stages"))})
 
 
 @dataclass
@@ -219,6 +238,7 @@ class InferenceConfig:
     min_p: Optional[float] = None
     repeat_penalty: Optional[float] = None
     repeat_last_n: Optional[int] = None
+    presence_penalty: Optional[float] = None   # штраф за уже встречавшиеся слова (0 - выкл)
     num_predict: Optional[int] = None
     num_ctx: Optional[int] = None
     seed: Optional[int] = None
@@ -238,14 +258,17 @@ class InferenceConfig:
     show_emotes: bool = False           # ЭМОТИКОНЫ поверх интерфейса (экспериментально, Windows)
     group_turns: Optional[int] = AUTO_TURNS_DEFAULT  # лимит реплик автодиалога (режим «Группа»)
     group_reply_len: Optional[int] = REPLY_LEN_DEFAULT  # средняя длина реплики «Группы», симв. речи
+    group_reply_delay: Optional[int] = REPLY_DELAY_DEFAULT  # пауза между репликами «Группы», с
     emotes_mode: str = "all"            # UI: кнопка вверху - "all" / "companion" (только
                                         # собеседник) / "hidden" (свёрнуты)
     dyn_memory_limit: Optional[int] = DYN_MEMORY_LIMIT  # предел динамической памяти, симв.
     last_model: str = ""                # UI: последняя выбранная модель (список моделей)
+    use_model_params: bool = True       # брать семплинг из model_params.json для модели, если есть
+    ignore_char_models: bool = False    # UI: всегда модель из главного меню (Character.model не в счёт)
 
     # какие поля идут в payload["options"] (остальное - верхний уровень)
     _OPTION_KEYS = ("temperature", "top_p", "top_k", "min_p", "repeat_penalty",
-                    "repeat_last_n", "num_predict", "num_ctx", "seed")
+                    "repeat_last_n", "presence_penalty", "num_predict", "num_ctx", "seed")
 
     @classmethod
     def optimal(cls) -> "InferenceConfig":
@@ -305,7 +328,8 @@ class InferenceConfig:
         return InferenceConfig(
             temperature=_num("temperature"), top_p=_num("top_p"), top_k=_num("top_k"),
             min_p=_num("min_p"), repeat_penalty=_num("repeat_penalty"),
-            repeat_last_n=_num("repeat_last_n"), num_predict=_num("num_predict"),
+            repeat_last_n=_num("repeat_last_n"), presence_penalty=_num("presence_penalty"),
+            num_predict=_num("num_predict"),
             num_ctx=_num("num_ctx"), seed=_num("seed"),
             stop=_s(d.get("stop")),
             think=think if isinstance(think, bool) else None,
@@ -325,8 +349,12 @@ class InferenceConfig:
             emotes_mode=em,
             group_turns=clamp_turns(d.get("group_turns")),
             group_reply_len=clamp_reply_len(d.get("group_reply_len")),
+            group_reply_delay=clamp_reply_delay(d.get("group_reply_delay")),
             dyn_memory_limit=clamp_limit(d.get("dyn_memory_limit")),
             last_model=d.get("last_model") if isinstance(d.get("last_model"), str) else "",
+            use_model_params=(d.get("use_model_params") if isinstance(d.get("use_model_params"), bool)
+                              else True),
+            ignore_char_models=d.get("ignore_char_models") is True,
         )
 
     def to_options(self) -> dict:

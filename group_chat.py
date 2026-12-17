@@ -143,6 +143,21 @@ def transcript(entries: list, lang: str = "ru") -> str:
     return "\n".join(lines)
 
 
+REPLY_DELAY_DEFAULT = 0       # пауза между репликами автодиалога, с (0 - без паузы)
+REPLY_DELAY_MAX = 30
+
+
+def clamp_reply_delay(v) -> int:
+    """Пауза между репликами персонажей из настройки/ползунка: мусор -> 0,
+    иначе целые секунды в [0, REPLY_DELAY_MAX]."""
+    if isinstance(v, str):
+        v = v.strip()
+        v = int(v) if v.lstrip("-").isdigit() else None
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return REPLY_DELAY_DEFAULT
+    return max(0, min(REPLY_DELAY_MAX, int(round(v))))
+
+
 def clamp_reply_len(v) -> int:
     """Средняя длина реплики из настройки/ползунка: мусор/пусто -> дефолт,
     иначе в [REPLY_LEN_MIN, REPLY_LEN_MAX]."""
@@ -241,6 +256,7 @@ def pick_length(entries: list, speaker: str, rng=None, avg=REPLY_LEN_DEFAULT) ->
 
 def directive(speaker: str, hero: str = "", lang: str = "ru", *, first: bool = False,
               addressed: bool = False, hero_skipped: bool = False,
+              hero_muted: bool = False,
               length: str = "", avg=REPLY_LEN_DEFAULT) -> str:
     """Что сказать модели В КОНЦЕ запроса: чей ход. `first` - сцена только
     начинается; `addressed` - последняя реплика адресована говорящему;
@@ -259,7 +275,10 @@ def directive(speaker: str, hero: str = "", lang: str = "ru", *, first: bool = F
             parts.insert(0, "The scene is just beginning.")
         if addressed:
             parts.append("The last line was addressed to you - react to it.")
-        if hero_skipped and hero:
+        if hero_muted and hero:
+            parts.append(f"{hero} stays silent and does not take part in the conversation - "
+                         "do not address them, talk to the other character.")
+        elif hero_skipped and hero:
             parts.append(f"{hero} did not answer and stays silent.")
     else:
         parts.append(f"Теперь ход: {speaker}. Напиши ТОЛЬКО реплику {speaker} (JSON); "
@@ -272,7 +291,10 @@ def directive(speaker: str, hero: str = "", lang: str = "ru", *, first: bool = F
             parts.insert(0, "Сцена только начинается.")
         if addressed:
             parts.append("Последняя реплика адресована тебе - отреагируй на неё.")
-        if hero_skipped and hero:
+        if hero_muted and hero:
+            parts.append(f"{hero} молчит и в разговоре не участвует - не обращайся "
+                         "к нему, разговаривай с другим персонажем.")
+        elif hero_skipped and hero:
             parts.append(f"{hero} не ответил и молчит.")
     lt = length_text(length, lang, avg)
     if lt:
@@ -282,7 +304,7 @@ def directive(speaker: str, hero: str = "", lang: str = "ru", *, first: bool = F
 
 def build_user_message(entries: list, speaker: str, hero: str = "", lang: str = "ru", *,
                        hero_skipped: bool = False, length: str = "",
-                       avg=REPLY_LEN_DEFAULT) -> str:
+                       avg=REPLY_LEN_DEFAULT, hero_muted: bool = False) -> str:
     """Единственное user-сообщение запроса: стенограмма + директива «чей ход»
     (+ длина реплики, если задан класс `length`)."""
     en = _is_en(lang)
@@ -292,7 +314,8 @@ def build_user_message(entries: list, speaker: str, hero: str = "", lang: str = 
             else "Стенограмма сцены (последние реплики):")
     return (f"{head}\n{transcript(entries, lang)}\n\n"
             + directive(speaker, hero, lang, first=not entries, addressed=addressed,
-                        hero_skipped=hero_skipped, length=length, avg=avg))
+                        hero_skipped=hero_skipped, hero_muted=hero_muted,
+                        length=length, avg=avg))
 
 
 # ---------------------------------------------------- схема и разбор ответа ----
@@ -567,7 +590,7 @@ def after_hero(to: str, a: str, b: str, entries: list, solo: str = "") -> list:
 
 
 def after_char(speaker: str, to: str, a: str, b: str, hero: str, queue: list,
-               solo: str = ""):
+               solo: str = "", hero_muted: bool = False):
     """Реплика персонажа -> что дальше: ("char", имя) / ("hero", имя) /
     ("stop", ""). Сначала очередь обязательных ответов (после «Всем» героя);
     потом по адресату: герою - ждём героя; другому персонажу или «всем» -
@@ -577,7 +600,7 @@ def after_char(speaker: str, to: str, a: str, b: str, hero: str, queue: list,
         return ("hero", hero) if (hero and same(to, hero)) else ("stop", "")
     if queue:
         return "char", queue[0]
-    if hero and same(to, hero):
+    if hero and same(to, hero) and not hero_muted:   # заглушённого героя не ждём
         return "hero", hero
     return "char", other_char(speaker, a, b)
 

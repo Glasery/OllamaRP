@@ -51,7 +51,10 @@ import customtkinter as ctk
 
 import dynamic_memory
 import group_chat
+import copy
+import scenario_stages
 import i18n
+import model_params
 import overlay
 import photos
 from i18n import t
@@ -245,10 +248,15 @@ class App(ctk.CTk):
         self.dyn_q = {}
         self._dyn_queues = None
         self._group = self._group_blank()
+        # «Детальный сценарий»: текущий этап (см. scenario_stages, _stage_*)
+        self._stage = scenario_stages.blank_state()
+        self._stage_token = 0              # номер запроса к «судье» (старые ответы - мимо)
+        self._stage_conts = {}             # токен -> что делать после ответа судьи
+        self._last_req = {}                # модель -> (options, keep_alive) последнего запроса
         # «Группа»: временно заглушённые персонажи (block -> bool). Заглушённый
         # молчит и «отсутствует» в сцене: герой общается с оставшимся, автодиалог
         # недоступен; ничего не пишется ему в динамическую память
-        self._group_muted = {"character": False, "character2": False}
+        self._group_muted = {"character": False, "character2": False, "protagonist": False}
         self._speaker_tag = None
         self._dyn_limit = dynamic_memory.DYN_MEMORY_LIMIT   # из Settings, обновляется при запуске запросов
         self.token_queue = queue.Queue()
@@ -256,7 +264,9 @@ class App(ctk.CTk):
         self.generating = False
         self.mode_value = "dialogue"
         self.stop_event = None       # threading.Event, новый на каждую генерацию
-        self._model_caps = set()     # capabilities выбранной модели (/api/show)
+        self._model_caps = set()     # capabilities модели, которая сейчас отвечает (/api/show)
+        self._caps_model = None      # ...для какой это модели
+        self._caps_cache = {}        # model -> capabilities (модели персонажей)
         # Послойная «бегущая память»:
         #   mem_head      - долговременная память (сжимается уплотнением, потом
         #                   не трогается);
@@ -291,6 +301,7 @@ class App(ctk.CTk):
         self._ov_job = None
         self._emote_idx = {}
         self._emotes_mode = _saved.emotes_mode
+        self._ignore_char_models = bool(_saved.ignore_char_models)
         self._gallery_idx = {}
         self._gallery_owner = {}
         self._history_backup = []    # копия истории до «Сжать пример»
@@ -426,6 +437,7 @@ class App(ctk.CTk):
         self.model_menu.configure(values=models)
         self.model_var.set(models[0] if self._no_model(snap["model"]) else snap["model"])
         self._model_caps = snap["model_caps"]
+        self._caps_model = snap["model"]
         self._render_reasoning_badge()
         self._lang_seg.set("EN" if i18n.get_lang() == "en" else "RU")
 
@@ -596,11 +608,21 @@ class App(ctk.CTk):
         self.model_var = tk.StringVar(value="")
         # фикс. ширина: длинные имена моделей (hf.co/...) не должны распирать
         # верхнюю панель и толкать кнопки за край окна.
+        # держатель: в нём либо меню моделей, либо (когда отвечает модель,
+        # закреплённая за персонажем) неактивная плашка «Модель персонажа: …»
+        holder = ctk.CTkFrame(top, fg_color="transparent")
+        holder.pack(side="left", padx=PAD_TIGHT)
         self.model_menu = ctk.CTkOptionMenu(
-            top, variable=self.model_var, values=["..."], width=300,
+            holder, variable=self.model_var, values=["..."], width=260,
             dynamic_resizing=False,
             command=self._on_model_selected)
-        self.model_menu.pack(side="left", padx=PAD_TIGHT)
+        self.model_menu.pack(side="left")
+        self._char_model_box = ctk.CTkOptionMenu(
+            holder, values=[""], width=260, dynamic_resizing=False, state="disabled")
+        self._ignore_char_var = tk.BooleanVar(value=bool(getattr(self, "_ignore_char_models", False)))
+        ctk.CTkCheckBox(top, text=t("ignore_char_models"), variable=self._ignore_char_var,
+                        command=self._on_ignore_char_models, checkbox_width=18,
+                        checkbox_height=18).pack(side="left", padx=PAD_TIGHT)
         ctk.CTkButton(top, text=t("refresh_models"), width=140,
                       command=self._refresh_models).pack(side="left", padx=PAD_TIGHT)
         ctk.CTkButton(top, text=t("about"), width=120, fg_color="gray30",
@@ -649,6 +671,15 @@ class App(ctk.CTk):
         self.active_label = ctk.CTkLabel(info, text="", anchor="w",
                                          font=ctk.CTkFont(size=12))
         self.active_label.pack(side="left", padx=PAD, pady=PAD_TIGHT)
+        # «Детальный сценарий»: «Этап 2/5: … · реплика 8 (6–14)» + ◀ / Дальше ▶
+        self._stage_bar = ctk.CTkFrame(info, fg_color="transparent")
+        self._stage_label = ctk.CTkLabel(self._stage_bar, text="", font=ctk.CTkFont(size=12))
+        self._stage_label.pack(side="left", padx=(0, PAD_TIGHT))
+        ctk.CTkButton(self._stage_bar, text="◀", width=28, height=22,
+                      fg_color="gray30", hover_color="gray40",
+                      command=self._on_stage_back).pack(side="left", padx=(0, 2))
+        ctk.CTkButton(self._stage_bar, text=t("stage_next_btn"), width=80, height=22,
+                      command=self._on_stage_next).pack(side="left")
         # живой статус генерации: ⏳ ждём -> 💭 размышляет -> ✍ отвечает
         self.gen_status = ctk.CTkLabel(info, text="", anchor="e",
                                        font=ctk.CTkFont(size=12, weight="bold"))
@@ -866,6 +897,21 @@ class App(ctk.CTk):
                      wraplength=380, text_color="gray",
                      font=ctk.CTkFont(size=11)).pack(fill="x", pady=(PAD_TIGHT, 0))
         self._on_group_len(save=False)
+        # --- «Группа»: пауза между репликами (ползунок, секунды) ---
+        drow = ctk.CTkFrame(gsec, fg_color="transparent")
+        drow.pack(fill="x", pady=(PAD, 0))
+        ctk.CTkLabel(drow, text=t("group_delay_label"), anchor="w").pack(side="left")
+        self._group_delay_val_lbl = ctk.CTkLabel(drow, text="", anchor="e")
+        self._group_delay_val_lbl.pack(side="right")
+        self._group_delay_var = tk.IntVar(value=group_chat.REPLY_DELAY_DEFAULT)
+        ctk.CTkSlider(gsec, from_=0, to=group_chat.REPLY_DELAY_MAX,
+                      number_of_steps=group_chat.REPLY_DELAY_MAX,
+                      variable=self._group_delay_var,
+                      command=lambda _v: self._on_group_delay()).pack(fill="x", pady=(PAD_TIGHT, 0))
+        ctk.CTkLabel(gsec, text=t("group_delay_help"), anchor="w", justify="left",
+                     wraplength=380, text_color="gray",
+                     font=ctk.CTkFont(size=11)).pack(fill="x", pady=(PAD_TIGHT, 0))
+        self._on_group_delay(save=False)
         self.group_params_section = gsec
 
         # --- story: несколько персонажей ---
@@ -1002,11 +1048,13 @@ class App(ctk.CTk):
                 command=lambda v, b=block: self._on_dyn_state_pick(b, v))
             seg.pack(side="left", fill="x", expand=True)
             self._dyn_segs[block] = seg
-        if block in ("character", "character2"):
-            # «Группа»: временный мьют (виден только в этом режиме, см. _apply_mode_view)
+        if block in ("character", "character2", "protagonist"):
+            # «Группа»: временный мьют (виден только в этом режиме, см. _apply_mode_view);
+            # у героя - персонажи к нему не обращаются и автодиалог не встаёт
             mrow = ctk.CTkFrame(row, fg_color="transparent")
             mvar = tk.BooleanVar(value=bool(self._group_muted.get(block)))
-            ctk.CTkSwitch(mrow, text=t("group_mute_label"), variable=mvar,
+            ctk.CTkSwitch(mrow, text=t("group_mute_hero_label" if block == "protagonist"
+                                       else "group_mute_label"), variable=mvar,
                           command=lambda b=block: self._on_group_mute(b)).pack(anchor="w")
             self._mute_rows[block] = mrow
             self._mute_vars[block] = mvar
@@ -1016,10 +1064,25 @@ class App(ctk.CTk):
         """Переключатель «Заглушить»: персонаж молчит и «отсутствует» в сцене,
         герой общается с оставшимся, автодиалог недоступен."""
         want = bool(self._mute_vars[block].get())
+        if block == "protagonist":
+            if want and (self._group_muted.get("character") or self._group_muted.get("character2")):
+                self._mute_vars[block].set(False)
+                messagebox.showinfo(t("group_err_title"), t("group_err_hero_needs_two"))
+                return
+            # цепочку не трогаем: следующая реплика уже пойдёт без обращений к герою
+            self._group_muted[block] = want
+            self._refresh_active_label()
+            if not self.generating:
+                self.gen_status.configure(text=t("st_group_hero_muted") if want else "")
+            return
         other = "character2" if block == "character" else "character"
         if want and self._group_muted.get(other):
             self._mute_vars[block].set(False)
             messagebox.showinfo(t("group_err_title"), t("group_err_both_muted"))
+            return
+        if want and self._group_muted.get("protagonist"):
+            self._mute_vars[block].set(False)
+            messagebox.showinfo(t("group_err_title"), t("group_err_hero_muted_char"))
             return
         self._group_muted[block] = want
         if self._group_running():
@@ -1102,7 +1165,9 @@ class App(ctk.CTk):
                 # «Галерея» гасит/включает вкладки «Фото», «Эмотиконы» -
                 # окна поверх интерфейса и кнопку «скрыть» вверху
                 cmd = (self._sync_side_tabs
-                       if spec["attr"] in ("show_gallery", "show_emotes") else None)
+                       if spec["attr"] in ("show_gallery", "show_emotes")
+                       else self._render_model_params if spec["attr"] == "use_model_params"
+                       else None)
                 w = ctk.CTkCheckBox(panel, text="", command=cmd)
                 if spec["attr"] == "show_emotes" and not overlay.AVAILABLE:
                     w.configure(state="disabled")      # не Windows / нет Pillow
@@ -1122,6 +1187,13 @@ class App(ctk.CTk):
                 font=ctk.CTkFont(size=11))
             help_lbl.pack(fill="x", anchor="w", padx=PAD, pady=(PAD_TIGHT, 0))
             self._settings_wrap.append((help_lbl, 0))
+            if spec["attr"] == "use_model_params":
+                # что применяется к выбранной модели прямо сейчас
+                self._model_params_lbl = ctk.CTkLabel(
+                    panel, text="", justify="left", anchor="w", wraplength=WRAP,
+                    text_color=("#1a7f37", "#6fdc8c"), font=ctk.CTkFont(size=11, weight="bold"))
+                self._model_params_lbl.pack(fill="x", anchor="w", padx=PAD, pady=(PAD_TIGHT, 0))
+                self._settings_wrap.append((self._model_params_lbl, 0))
 
         # Пересчёт переноса по ширине видимой области скролла.
         _canvas = panel._parent_canvas
@@ -1162,13 +1234,186 @@ class App(ctk.CTk):
                                       "no models found")
 
     def _update_model_caps(self):
-        """Спросить /api/show о выбранной модели и обновить бейдж reasoning."""
-        model = self.model_var.get()
+        """Спросить /api/show о модели, которая сейчас отвечает (из главного
+        меню или закреплённой за персонажем), и обновить бейдж reasoning."""
+        model = self._model_for()
+        self._caps_model = model
         if self._no_model(model):
             self._model_caps = set()
         else:
             self._model_caps = model_capabilities(model)
+            self._caps_cache[model] = self._model_caps
         self._render_reasoning_badge()
+        self._render_model_params()
+
+    def _caps_of(self, model) -> set:
+        """Capabilities любой модели (кэш; /api/show - только в первый раз)."""
+        if self._no_model(model):
+            return set()
+        if model == getattr(self, "_caps_model", None):
+            return self._model_caps
+        cache = self._caps_cache
+        if model not in cache:
+            cache[model] = model_capabilities(model)
+        return cache[model]
+
+    # --- картинки в режиме «Чат» ----------------------------------------------
+    CHAT_IMG_MAX_SIDE = 1024        # больше модели всё равно не нужно, а base64 растёт
+
+    def _model_sees_images(self, model) -> bool:
+        """Модель со зрением? Нет - алерт и False."""
+        if "vision" in self._caps_of(model):
+            return True
+        messagebox.showerror(t("chat_attach_none_title"),
+                             t("chat_attach_none", model=model or "-"))
+        return False
+
+    def _on_chat_attach(self):
+        """«🖼 Картинка»: проверить модель, выбрать файл, уменьшить, запомнить."""
+        if not self._model_sees_images(self._model_for()):
+            return
+        path = filedialog.askopenfilename(
+            parent=self, title=t("chat_attach_pick"),
+            filetypes=[(t("chat_attach_files"), "*.png *.jpg *.jpeg *.webp *.gif *.bmp")])
+        if not path:
+            return
+        try:
+            import base64, io, os
+            from PIL import Image
+            with Image.open(path) as im:
+                im = im.convert("RGB")
+                im.thumbnail((self.CHAT_IMG_MAX_SIDE, self.CHAT_IMG_MAX_SIDE))
+                buf = io.BytesIO()
+                im.save(buf, "JPEG", quality=90)
+            b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        except Exception as e:
+            messagebox.showerror(t("chat_attach_none_title"), t("chat_attach_bad", err=e))
+            return
+        self._chat_images.append((os.path.basename(path), b64))
+        self._render_chat_images()
+
+    def _chat_clear_images(self):
+        self._chat_images = []
+        self._render_chat_images()
+
+    def _render_chat_images(self):
+        names = ", ".join(n for n, _b in self._chat_images)
+        self._chat_att_lbl.configure(text=t("chat_attached", names=names) if names else "")
+        if names:
+            self._chat_att_clear.pack(side="left", padx=(PAD_TIGHT, 0))
+        else:
+            self._chat_att_clear.pack_forget()
+
+    # --- модели персонажей ---------------------------------------------------
+    def _installed_models(self) -> list:
+        try:
+            return [m for m in self.model_menu.cget("values") if not self._no_model(m)]
+        except (AttributeError, tk.TclError):
+            return []
+
+    def _char_blocks(self) -> tuple:
+        """Персонажи, которые сейчас отвечают: «Диалог» - собеседник,
+        «Группа» - оба (кроме заглушённых); в остальных режимах - никто."""
+        if self.mode_value == "dialogue":
+            return ("character",)
+        if self.mode_value == "group":
+            muted = getattr(self, "_group_muted", {}) or {}
+            return tuple(b for b in ("character", "character2") if not muted.get(b))
+        return ()
+
+    def _char_obj(self, block):
+        """Персонаж блока, если его модель/параметры сейчас в силе: режим
+        «Диалог»/«Группа» и галочка «Игнорировать…» снята. Иначе None."""
+        if block not in ("character", "character2") or self.mode_value not in ("dialogue", "group"):
+            return None
+        v = getattr(self, "_ignore_char_var", None)
+        if v is not None and v.get():
+            return None
+        return self.active.get(block)
+
+    def _char_params_of(self, block) -> dict:
+        """Свои параметры генерации персонажа (только заданные ключи)."""
+        return model_params.clean_params(getattr(self._char_obj(block), "params", None))
+
+    def _lead_block(self):
+        blocks = self._char_blocks()
+        return blocks[0] if blocks else None
+
+    def _char_model_of(self, block) -> str:
+        """Модель, закреплённая за персонажем блока, если она работает
+        сейчас (см. _char_obj) и установлена. Иначе ""."""
+        obj = self._char_obj(block)
+        m = (getattr(obj, "model", "") or "").strip() if obj is not None else ""
+        return m if m and m in self._installed_models() else ""
+
+    def _model_for(self, block=None) -> str:
+        """Модель для запроса: закреплённая за персонажем `block` (по
+        умолчанию - первым отвечающим), иначе - из главного меню."""
+        if block is None:
+            block = self._lead_block()
+        return self._char_model_of(block) or self.model_var.get()
+
+    def _render_model_selector(self):
+        """Меню моделей или плашка «Модель персонажа: …». Плашка - когда ВСЕ
+        отвечающие персонажи работают на своих моделях (выбор в меню тогда
+        ни на что не влияет); иначе меню активно."""
+        box = getattr(self, "_char_model_box", None)
+        if box is None:
+            return
+        blocks = self._char_blocks()
+        own = [self._char_model_of(b) for b in blocks]
+        if blocks and all(own):
+            # какая именно - видно в карточке персонажа (и в Logs каждого запроса)
+            text = t("char_model_one") if len(set(own)) == 1 else t("char_model_many")
+            box.configure(values=[text])
+            box.set(text)
+            if not box.winfo_manager():
+                self.model_menu.pack_forget()
+                box.pack(side="left")
+        elif box.winfo_manager() or not self.model_menu.winfo_manager():
+            box.pack_forget()
+            self.model_menu.pack(side="left")
+        if self._model_for() != getattr(self, "_caps_model", None):
+            self._update_model_caps()
+
+    def _on_ignore_char_models(self):
+        self._ignore_char_models = bool(self._ignore_char_var.get())
+        self._render_model_selector()
+        try:
+            self.store.save_settings(self._collect_inference_config())
+        except Exception:
+            pass
+
+    def _render_model_params(self):
+        """Строка под галочкой «Рекомендованные параметры модели»: что сейчас
+        применяется к выбранной модели (model_params.json)."""
+        lbl = getattr(self, "_model_params_lbl", None)
+        if lbl is None:
+            return
+        try:
+            on = bool(self._inf_widgets["use_model_params"][1].get())
+            model = self._model_for()
+        except (KeyError, AttributeError, tk.TclError):
+            return
+        if self._no_model(model):
+            text = ""
+        elif not on:
+            text = t("mp_off")
+        else:
+            rec = model_params.lookup(model)
+            if not rec:
+                text = t("mp_none")
+            else:
+                key = "mp_verified" if rec.get("verified") else "mp_card"
+                text = t(key, params=model_params.describe(rec["params"]))
+                if model_params.think_locked(model):
+                    text += t("mp_think_locked")
+                elif rec.get("think") is False:
+                    text += t("mp_think_off")
+        try:
+            lbl.configure(text=text)
+        except tk.TclError:
+            pass
 
     def _on_model_selected(self, _value=None):
         """Пользователь выбрал модель в верхнем меню - обновить бейдж
@@ -1192,7 +1437,7 @@ class App(ctk.CTk):
             self._reasoning_prefix.configure(text="")
             self._reasoning_state.configure(text="")
 
-    def _resolve_reasoning(self, want):
+    def _resolve_reasoning(self, want, model=None):
         """
         want (вкладка Settings): None='как у модели' / True='включить' /
         False='выключить'. Возвращает (think, nudge):
@@ -1206,9 +1451,25 @@ class App(ctk.CTk):
           want None/False -> think=None, nudge=False (не трогаем).
         Инлайновые <think>...</think> из ответа режутся всегда, отдельно.
         """
-        if "thinking" in self._model_caps:
+        model = model or self._model_for()
+        if model_params.think_locked(model):
+            return False, False              # запись модели: размышления выключены всегда
+        if "thinking" in self._caps_of(model):
             return (False if want is False else True), False
+        pref = model_params.think_pref(model)
+        if pref is not None:
+            # Ollama не отметила capability, но модель понимает think
+            # (запись в model_params.json, напр. Omega-Arsenal на Gemma 4:
+            # думает всегда, хотя шаблон велит не думать) - шлём явно.
+            return (pref if want is None else bool(want)), False
         return (None, want is True)
+
+    def _think_off_ok(self, model=None) -> bool:
+        """Можно ли слать официальный think=False (иначе Ollama вернёт 400):
+        у модели есть capability thinking или запись model_params с think."""
+        model = model or self._model_for()
+        return ("thinking" in self._caps_of(model)
+                or model_params.think_pref(model) is not None)
 
     @staticmethod
     def _parse_num(text, cast):
@@ -1220,7 +1481,13 @@ class App(ctk.CTk):
         except ValueError:
             return None
 
-    def _collect_inference_config(self) -> InferenceConfig:
+    def _collect_inference_config(self, for_request: bool = False,
+                                  model: str = None, block="lead") -> InferenceConfig:
+        """Значения вкладки Settings. for_request=True - для запроса к модели:
+        если включены «Рекомендованные параметры модели» и для выбранной
+        модели есть запись в model_params.json, её ручки семплинга заменяют
+        поля Settings (сами Settings не меняются). Для сохранения в
+        settings.json - всегда for_request=False."""
         _tfl = i18n.think_from_label()
         kwargs = {}
         for attr, (kind, w) in self._inf_widgets.items():
@@ -1244,7 +1511,12 @@ class App(ctk.CTk):
         kwargs["group_turns"] = group_chat.clamp_turns(gv.get() if gv is not None else None)
         lv = getattr(self, "_group_len_var", None)
         kwargs["group_reply_len"] = group_chat.clamp_reply_len(lv.get() if lv is not None else None)
+        dv = getattr(self, "_group_delay_var", None)
+        kwargs["group_reply_delay"] = group_chat.clamp_reply_delay(dv.get() if dv is not None else None)
         kwargs["ui_language"] = getattr(self, "_ui_language", "ru")
+        iv = getattr(self, "_ignore_char_var", None)
+        kwargs["ignore_char_models"] = bool(iv.get()) if iv is not None else \
+            bool(getattr(self, "_ignore_char_models", False))
         # плейсхолдеры ("...", "модели не найдены") не запоминаем - иначе
         # сохранение в момент, когда Ollama временно недоступна/список
         # моделей пуст, затёрло бы последнюю реально выбранную. В этом
@@ -1256,7 +1528,17 @@ class App(ctk.CTk):
         else:
             kwargs["last_model"] = cur_model
             self._last_model = cur_model
-        return InferenceConfig(**kwargs)
+        cfg = InferenceConfig(**kwargs)
+        # block: чей это запрос ("lead" - первый отвечающий персонаж, None -
+        # ничей: тогда своих параметров персонажа нет)
+        if block == "lead":
+            block = self._lead_block()
+        req_model = model or self._model_for(block)
+        if for_request and not self._no_model(req_model):
+            cfg, _rec = model_params.apply(cfg, req_model)
+        if for_request and block:
+            cfg = model_params.apply_overrides(cfg, self._char_params_of(block))
+        return cfg
 
     def _load_inference_into_widgets(self, cfg: InferenceConfig, ui_state: bool = True):
         # ui_state=False: только числовые поля Settings (кнопки «Optimal» /
@@ -1266,9 +1548,14 @@ class App(ctk.CTk):
             self._right_hidden = bool(cfg.right_panel_hidden)
             self._left_hidden = bool(cfg.left_panel_hidden)
             self._emotes_mode = cfg.emotes_mode
+            self._ignore_char_models = bool(cfg.ignore_char_models)
+            if getattr(self, "_ignore_char_var", None) is not None:
+                self._ignore_char_var.set(self._ignore_char_models)
             self._group_turns_var.set(str(cfg.group_turns))
             self._group_len_var.set(group_chat.clamp_reply_len(cfg.group_reply_len))
             self._on_group_len(save=False)
+            self._group_delay_var.set(group_chat.clamp_reply_delay(cfg.group_reply_delay))
+            self._on_group_delay(save=False)
         _tl = i18n.think_labels()
         for attr, (kind, w) in self._inf_widgets.items():
             val = getattr(cfg, attr)
@@ -1284,10 +1571,40 @@ class App(ctk.CTk):
                 w.delete(0, "end")
                 if val is not None and val != "":
                     w.insert(0, str(val))
+        self._render_model_params()
         # галки «Галерея»/«Эмотиконы» могли смениться программно (Optimal /
         # Очистить / загрузка настроек) - вкладки «Фото» подстроить
         if hasattr(self, "_left_seg") and hasattr(self, "_tab_logs"):
             self._sync_side_tabs()
+
+    def _on_group_delay(self, save: bool = True):
+        """Ползунок «Пауза между репликами» («Группа»): подпись и отложенное
+        сохранение в settings.json. Применяется со следующей реплики."""
+        try:
+            raw = self._group_delay_var.get()
+        except (tk.TclError, ValueError):
+            raw = None
+        v = group_chat.clamp_reply_delay(raw)
+        if raw != v:
+            self._group_delay_var.set(v)
+        self._group_delay_val_lbl.configure(
+            text=t("group_delay_value", n=v) if v else t("group_delay_off"))
+        if not save:
+            return
+        job = getattr(self, "_group_delay_job", None)
+        if job:
+            try:
+                self.after_cancel(job)
+            except Exception:
+                pass
+
+        def _save():
+            self._group_delay_job = None
+            try:
+                self.store.save_settings(self._collect_inference_config())
+            except Exception:
+                pass
+        self._group_delay_job = self.after(800, _save)
 
     def _on_group_len(self, save: bool = True):
         """Ползунок «Средняя длина реплики» («Группа»): подпись со значением
@@ -1586,6 +1903,18 @@ class App(ctk.CTk):
                      anchor="w").grid(row=0, column=0, sticky="w")
         self.chat_msg_box = ctk.CTkTextbox(self._chat_input, height=48, wrap="word")
         self.chat_msg_box.grid(row=1, column=0, sticky="nsew")
+        # картинки к следующему сообщению: [(имя файла, base64)]
+        self._chat_images = []
+        arow = ctk.CTkFrame(self._chat_input, fg_color="transparent")
+        arow.grid(row=2, column=0, sticky="ew", pady=(PAD_TIGHT, 0))
+        ctk.CTkButton(arow, text=t("chat_attach_btn"), width=110, height=24,
+                      command=self._on_chat_attach).pack(side="left")
+        self._chat_att_lbl = ctk.CTkLabel(arow, text="", anchor="w",
+                                          font=ctk.CTkFont(size=11))
+        self._chat_att_lbl.pack(side="left", padx=(PAD, 0))
+        self._chat_att_clear = ctk.CTkButton(arow, text=t("chat_attach_clear"), width=24,
+                                             height=24, fg_color="transparent",
+                                             command=self._chat_clear_images)
 
         # Подсказка Ctrl+Enter - под колонками ввода и кнопок, во всю ширину.
         hint_kw = dict(anchor="w", justify="left", wraplength=560,
@@ -1882,8 +2211,15 @@ class App(ctk.CTk):
         next_b = ctk.CTkButton(tab, text="›", width=38, height=30,
                                fg_color="gray30", hover_color="gray40",
                                command=lambda b=block: self._gallery_step(b, +1))
+        del_b = ctk.CTkButton(tab, text=t("gallery_del_btn"), width=34, height=30,
+                              fg_color="gray30", hover_color="#8a2d2d",
+                              command=lambda b=block: self._gallery_delete(b))
+        del_all_b = ctk.CTkButton(tab, text=t("gallery_del_all_btn"), width=60, height=30,
+                                  fg_color="gray30", hover_color="#8a2d2d",
+                                  command=lambda b=block: self._gallery_delete(b, all_=True))
         self._photo_panels[block] = {"tab": tab, "img": img, "cap": cap,
                                      "prev": prev_b, "next": next_b,
+                                     "del": del_b, "del_all": del_all_b,
                                      "ctk": None, "job": None, "key": None}
         tab.bind("<Configure>", lambda _e, b=block: self._schedule_photo_panel(b))
 
@@ -1931,8 +2267,8 @@ class App(ctk.CTk):
                 img.configure(image="", text=txt)
                 img.place_configure(rely=0.5, y=0, anchor="center")
                 cap.configure(text=caption)
-                p["prev"].place_forget()
-                p["next"].place_forget()
+                for k in ("prev", "next", "del", "del_all"):
+                    p[k].place_forget()
 
             if obj is None:
                 show_text(t("photo_panel_none", title=title))
@@ -1975,9 +2311,62 @@ class App(ctk.CTk):
             else:
                 p["prev"].place_forget()
                 p["next"].place_forget()
+            # удалить: текущее фото - в левом верхнем углу, все - в правом
+            p["del"].place(relx=0.0, rely=0.0, x=PAD, y=PAD, anchor="nw")
+            if n > 1:
+                p["del_all"].place(relx=1.0, rely=0.0, x=-PAD, y=PAD, anchor="ne")
+            else:
+                p["del_all"].place_forget()
             cap.configure(text=caption)
         except tk.TclError:
             pass                               # окно пересобирают/закрывают
+
+    def _gallery_store_obj(self, obj):
+        """Сохранённый пресет того же id (персонаж или герой) + функция записи."""
+        for load, save in ((self.store.load_characters, self.store.upsert_character),
+                           (self.store.load_protagonists, self.store.upsert_protagonist)):
+            stored = next((p for p in load() if p.id == obj.id), None)
+            if stored is not None:
+                return stored, save
+        return None, None
+
+    def _gallery_set(self, obj, files):
+        """Новый список галереи: в активные объекты того же id и в пресет."""
+        for o in list(self.active.values()):
+            if o is not None and getattr(o, "id", None) == obj.id and hasattr(o, "gallery"):
+                o.gallery = list(files)
+        stored, save = self._gallery_store_obj(obj)
+        if stored is not None:
+            stored.gallery = list(files)
+            save(stored)
+
+    def _gallery_delete(self, block, all_=False):
+        """Кнопки ✕ / ✕ все на вкладке «Фото»: удалить текущее фото или все
+        (с подтверждением; файлы, на которые больше никто не ссылается,
+        удаляются из photos/)."""
+        owner = self._side_owner(block)
+        obj = self.active.get(owner)
+        files = list(getattr(obj, "gallery", []) or []) if obj is not None else []
+        if not files:
+            return
+        i = self._gallery_idx.get(block, 0) % len(files)
+        if all_:
+            if not messagebox.askyesno(t("gallery_del_title"),
+                                       t("gallery_del_all_q", n=len(files), name=obj.name or "—")):
+                return
+            files = []
+        else:
+            if not messagebox.askyesno(t("gallery_del_title"),
+                                       t("gallery_del_q", i=i + 1, n=len(files))):
+                return
+            files.pop(i)
+            self._gallery_idx[block] = max(0, min(i, len(files) - 1))
+        self._gallery_set(obj, files)
+        try:
+            self.store.cleanup_photos()
+        except OSError:
+            pass
+        self._refresh_photo_panels()
 
     def _photo_pil(self, path):
         """PIL-картинка фото (RGBA, с сохранением прозрачности) из кэша."""
@@ -2291,6 +2680,8 @@ class App(ctk.CTk):
         else:
             self.active[block] = next(
                 (p for p in self._load_block_presets(block) if p.name == choice), None)
+        if block == "scenario":
+            self._stage = {**scenario_stages.blank_state(), "start": len(self.history)}
         self._refresh_active_label()
 
     def _open_manager(self, block):
@@ -2311,7 +2702,7 @@ class App(ctk.CTk):
         model = self.model_var.get()
         if self._no_model(model):
             return None
-        inf = self._collect_inference_config()
+        inf = self._collect_inference_config(for_request=True, model=model, block=None)
         opts = inf.to_options()
         opts.pop("stop", None)              # стоп-строки чата тут только мешают
         opts["num_predict"] = 400           # поле карточки - это несколько фраз
@@ -2321,7 +2712,7 @@ class App(ctk.CTk):
             "keep_alive": inf.keep_alive or None,
             # официальный think=False нельзя слать модели без capability -
             # вернёт 400; там оставляем None (инлайн <think> вырежет клиент).
-            "think": False if "thinking" in self._model_caps else None,
+            "think": False if self._think_off_ok(model) else None,
             "log": self.log_queue,
             "fmt_log": self._fmt_log_entry,
         }
@@ -2354,6 +2745,7 @@ class App(ctk.CTk):
         self._refresh_active_label()
 
     def _refresh_active_label(self):
+        self._stage_refresh()
         def nm(block):
             obj = self.active.get(block)
             return obj.name if obj and obj.name else NONE_CHOICE
@@ -2369,7 +2761,8 @@ class App(ctk.CTk):
         elif self.mode_value == "group":
             mute = {b: (" 🔇" if self._group_muted.get(b) else "")
                     for b in ("character", "character2")}
-            parts = [f"{t('lbl_you')}: {nm('protagonist')}",
+            hero_mute = " 🔇" if self._group_muted.get("protagonist") else ""
+            parts = [f"{t('lbl_you')}: {nm('protagonist')}{hero_mute}",
                      f"{t('lbl_character')}: {nm('character')}{mute['character']}",
                      f"{t('lbl_character2')}: {nm('character2')}{mute['character2']}",
                      f"{t('lbl_location')}: {nm('environment')}",
@@ -2382,6 +2775,7 @@ class App(ctk.CTk):
                      f"{t('lbl_scenario')}: {nm('scenario')}",
                      f"{t('lbl_configuration')}: {nm('system_config')}"]
         self.active_label.configure(text="   ·   ".join(parts))
+        self._render_model_selector()
         self._refresh_dyn_toggles()       # состояние динамической памяти выбранных
         if hasattr(self, "_group_to_menu"):
             self._refresh_group_to_menu()
@@ -2428,6 +2822,8 @@ class App(ctk.CTk):
         self._apply_input_mode(value)
         if value == "group":
             self._refresh_group_to_menu()
+        self._render_model_selector()
+        self._stage_refresh()
 
     def _refresh_models(self):
         try:
@@ -2447,6 +2843,7 @@ class App(ctk.CTk):
         preferred = cur if cur in models else getattr(self, "_last_model", "")
         self.model_var.set(preferred if preferred in models else models[0])
         self._update_model_caps()
+        self._render_model_selector()
 
     def _append_chat(self, text: str, tag: str = None):
         self.chat_box.configure(state="normal")
@@ -2615,6 +3012,7 @@ class App(ctk.CTk):
                 t("clear_dlg_title"), t("clear_dlg_msg")):
             return
         self.history = []
+        self._stage = scenario_stages.blank_state()
         self._reset_memory()
         self._reset_story_recap()
         self._update_send_btn_label()
@@ -2632,6 +3030,7 @@ class App(ctk.CTk):
         if not messagebox.askyesno(t("clear_all_title"), t("clear_all_msg")):
             return
         self.history = []
+        self._stage = scenario_stages.blank_state()
         self._reset_memory()
         self._reset_story_recap()
         self._update_send_btn_label()
@@ -2763,8 +3162,8 @@ class App(ctk.CTk):
         """Дособрать память диалога (хвост), затем обновить динамическую -
         ЕДИНСТВЕННОЕ место, где эти два запроса идут подряд. `then(status)`
         зовётся в главном потоке по окончании."""
-        model = self.model_var.get()
-        inf = self._collect_inference_config()
+        model = self._model_for()
+        inf = self._collect_inference_config(for_request=True)
         N = inf.digest_window or 6
         targets = self._dyn_targets(inf)
         self._dyn_queues = ([q for _c, q in targets] if self.mode_value == "group"
@@ -2868,7 +3267,7 @@ class App(ctk.CTk):
         return {
             "mode": self.mode_value,
             "model": "" if self._no_model(self.model_var.get()) else self.model_var.get(),
-            "history": [dict(m) for m in self.history],
+            "history": [{k: v for k, v in m.items() if k != "images"} for m in self.history],
             "mem_head": self.mem_head,
             "mem_segments": list(self.mem_segments),
             "digested_upto": self.digested_upto,
@@ -2880,6 +3279,7 @@ class App(ctk.CTk):
                       "to": self._group_to_var.get(),
                       "muted": [b for b, v in self._group_muted.items() if v]},
             "chat": self._chat_segments(),
+            "stage": dict(self._stage),
             "scene": {b: (self.active[b].to_dict() if self.active.get(b) else None)
                       for b in BLOCK_ORDER},
             "story_characters": [c.to_dict() for c in self.story_characters],
@@ -2964,14 +3364,20 @@ class App(ctk.CTk):
         self.dyn_q = {k: list(v) for k, v in (d.get("dyn_q") or {}).items()}
         self._dyn_queues = None
         self._group = self._group_blank()
+        scn = self.active.get("scenario")
+        self._stage = scenario_stages.clean_state(
+            d.get("stage") or {}, len(getattr(scn, "stages", []) or []), n)
         grp = d.get("group") or {}
         self._group_turns_var.set(str(group_chat.clamp_turns(grp.get("turns"))))
-        muted = [b for b in (grp.get("muted") or []) if b in self._group_muted]
+        raw_muted = grp.get("muted") or []
+        muted = [b for b in raw_muted if b in ("character", "character2")]
         if len(muted) > 1:
             muted = muted[:1]                      # заглушить можно только одного
         self._group_muted = {b: b in muted for b in ("character", "character2")}
+        # героя - только когда оба персонажа в сцене
+        self._group_muted["protagonist"] = "protagonist" in raw_muted and not muted
         for b, var in self._mute_vars.items():
-            var.set(self._group_muted[b])
+            var.set(self._group_muted.get(b, False))
         self._history_backup, self._details_backup = [], ""
         self._just_compressed = False
         self._render_memory()
@@ -3149,7 +3555,7 @@ class App(ctk.CTk):
     def _export_title(self):
         labels = MODE_LABELS()
         return (f"{labels.get(self.mode_value, self.mode_value)} — "
-                f"{time.strftime('%Y-%m-%d %H:%M')} — {self.model_var.get()}")
+                f"{time.strftime('%Y-%m-%d %H:%M')} — {self._model_for()}")
 
     def _export_scene(self):
         """Компактная шапка сцены из активных пресетов (для dialogue/story)."""
@@ -3304,13 +3710,13 @@ class App(ctk.CTk):
         self._dyn_queues = None                   # «Диалог»: сводки идут в dyn_new
         if self.generating or self._rebuilding:
             return
-        model = self.model_var.get()
+        model = self._model_for()
         if self._no_model(model):
             messagebox.showwarning(t("pick_model_title"), t("pick_model_msg"))
             return
         lang = i18n.get_lang()
 
-        inf = self._collect_inference_config()
+        inf = self._collect_inference_config(for_request=True)
         think, nudge = self._resolve_reasoning(inf.think)
         structured = bool(inf.structured_dialogue) and self.mode_value == "dialogue"
         if structured:
@@ -3323,16 +3729,29 @@ class App(ctk.CTk):
         # --- режим Chat: голый чат без system-промпта; влияют только Settings ---
         if self.mode_value == "chat":
             text = self.chat_msg_box.get("1.0", "end").strip()
-            if not text:
+            imgs = list(self._chat_images)
+            if not text and not imgs:
                 return
-            self.history.append({"role": "user", "content": text})
+            if imgs and not self._model_sees_images(model):
+                return                                  # алерт показан, вложения остались
+            msg = {"role": "user", "content": text}
+            if imgs:
+                msg["images"] = [b for _n, b in imgs]
+            self.history.append(msg)
             self.chat_msg_box.delete("1.0", "end")
-            self._append_chat(f"\n\n{t('you_prefix')}: {text}\n")
+            self._chat_clear_images()
+            notes = "".join(f"\n{t('chat_img_note', name=n)}" for n, _b in imgs)
+            self._append_chat(f"\n\n{t('you_prefix')}: {text}{notes}\n")
+            opts = inf.to_options()
+            if any(m.get("images") for m in self.history):
+                ng = model_params.vision_num_gpu(model)
+                if ng is not None:
+                    opts["num_gpu"] = ng                # см. model_params.vision_num_gpu
             self.stop_event = threading.Event()
             self._set_generating(True)
             threading.Thread(
                 target=self._generate_worker,
-                args=(model, list(self.history), self.stop_event, inf.to_options(),
+                args=(model, list(self.history), self.stop_event, opts,
                       think, inf.keep_alive or None, None, False, 0, "\n\n",
                       inf.digest_prompt, inf.stall_seconds(), ""),
                 kwargs={"think_timeout": inf.think_seconds()},
@@ -3360,7 +3779,7 @@ class App(ctk.CTk):
             system_prompt = build_system_prompt(
                 character=self._active_or_empty("character"),
                 environment=self._active_or_empty("environment"),
-                scenario=self._active_or_empty("scenario"),
+                scenario=self._stage_prompt_scn(self._active_or_empty("scenario")),
                 mode="dialogue",
                 system_config=self._active_or_empty("system_config"),
                 protagonist=self._active_or_empty("protagonist"),
@@ -3394,7 +3813,7 @@ class App(ctk.CTk):
         else:
             system_prompt = build_system_prompt(
                 characters=list(self.story_characters),
-                scenario=self._active_or_empty("scenario"),
+                scenario=self._stage_prompt_scn(self._active_or_empty("scenario")),
                 mode="story",
                 system_config=self._active_or_empty("system_config"),
                 protagonist=self._active_or_empty("protagonist"),
@@ -3453,7 +3872,7 @@ class App(ctk.CTk):
         _commit()
         self._dyn_limit = inf.dyn_limit()      # предел динамической памяти (Settings)
         sp, recent = _build_recent(self.history)
-        messages = [{"role": "system", "content": sp}] + recent
+        messages = self._stage_inject([{"role": "system", "content": sp}] + recent, lang)
 
         response_format = STRUCTURED_DIALOGUE_SCHEMA if structured else None
         reply_sep = "\n\n" if self.mode_value == "dialogue" else ""
@@ -3487,7 +3906,7 @@ class App(ctk.CTk):
     def _group_blank():
         return {"running": False, "auto": False, "pause": False, "chain_left": 0,
                 "queue": [], "next": None, "pending_hero": None, "hero_skipped": False,
-                "first": False}
+                "first": False, "wait_job": None}
 
     def _group_running(self) -> bool:
         return bool(self._group.get("running"))
@@ -3507,7 +3926,8 @@ class App(ctk.CTk):
         active = [n for n, blk in ((a, "character"), (b, "character2")) if not muted[blk]]
         return {"hero_obj": hero_obj, "hero": hero, "a_obj": a_obj, "a": a,
                 "b_obj": b_obj, "b": b, "err": err, "muted": muted, "active": active,
-                "solo": active[0] if len(active) == 1 else ""}
+                "solo": active[0] if len(active) == 1 else "",
+                "hero_muted": bool(self._group_muted.get("protagonist")) and len(active) == 2}
 
     def _group_to_name(self) -> str:
         """Выбранный адресат реплики героя: имя персонажа или "" (= всем)."""
@@ -3553,6 +3973,7 @@ class App(ctk.CTk):
         """Остановить цепочку реплик. reason: "paused" / "limit" / "wait:<имя>"
         / None - что показать в статусе."""
         g = self._group
+        self._group_cancel_wait()
         g.update(running=False, auto=False, pause=False, chain_left=0, queue=[],
                  next=None, hero_skipped=False, first=False)
         self._refresh_busy_buttons()           # цепочка кончилась - кнопки снова доступны
@@ -3600,8 +4021,16 @@ class App(ctk.CTk):
             return
         if not self._group_check_ready():
             return
+        if self._group_roster()["hero_muted"]:
+            messagebox.showinfo(t("group_err_title"), t("group_err_hero_muted_send"))
+            return
         to = self._group_to_name()
         g = self._group
+        if g.get("wait_job") and not self.generating:
+            # пауза между репликами: ответ героя уходит сразу, цепочка - заново
+            self._group_stop_chain(None)
+            self._group_hero_turn(action, reply, to)
+            return
         if self.generating or g["running"]:
             # герой вмешался посреди цепочки: его реплика встанет СРАЗУ после
             # текущей, цепочка после неё начнётся заново (отвечает адресат)
@@ -3619,7 +4048,7 @@ class App(ctk.CTk):
         canon = "\n".join(p for p in (f"*{action}*" if action else "", reply) if p)
         entry = {"role": "user", "content": canon, "speaker": r["hero"], "to": to}
         self.history.append(entry)
-        inf = self._collect_inference_config()
+        inf = self._collect_inference_config(for_request=True)
         av = self._photo_for("protagonist") if inf.show_avatars else ""
         self._clear_input()
         self._append_chat("\n\n")
@@ -3643,6 +4072,10 @@ class App(ctk.CTk):
     def _on_group_auto(self):
         g = self._group
         if g["running"]:
+            if g.get("wait_job") and not self.generating:
+                self._group_stop_chain("paused")  # идёт пауза между репликами - встаём сразу
+                self._sync_group_ui()
+                return
             g["pause"] = True                    # мягкая пауза после текущей реплики
             self._sync_group_ui()
             return
@@ -3665,6 +4098,8 @@ class App(ctk.CTk):
                                 t("group_err_muted_noauto", muted=muted_name, active=r["solo"]))
             return
         speaker, skipped = group_chat.pick_start(r["a"], r["b"], r["hero"], self.history)
+        if r["hero_muted"]:
+            skipped = False                  # к герою не обращаются - и «промолчал» не говорим
         limit = group_chat.clamp_turns(self._group_turns_var.get()) if auto else 1
         self._group_turns_var.set(str(group_chat.clamp_turns(self._group_turns_var.get())))
         self._group.update(running=True, auto=auto, pause=False, chain_left=limit,
@@ -3690,12 +4125,11 @@ class App(ctk.CTk):
     def _group_begin_turn(self, speaker: str, hero_skipped: bool = False) -> bool:
         """Собрать запрос реплики `speaker` и запустить воркер. False - не
         вышло (нет модели, плохой состав сцены, отмена в проверке контекста)."""
-        model = self.model_var.get()
         if not self._group_check_ready():
             return False
         r = self._group_roster()
         lang = i18n.get_lang()
-        inf = self._collect_inference_config()
+        inf = self._collect_inference_config(for_request=True)
         think, _nudge = self._resolve_reasoning(inf.think)   # structured: просьбы рассуждать в промпте нет
         self._dyn_limit = inf.dyn_limit()
         digest_window = inf.digest_window or 0
@@ -3703,8 +4137,13 @@ class App(ctk.CTk):
         block = "character" if is_a else "character2"
         if r["muted"][block]:
             return False                      # заглушённый не говорит
+        # у каждого персонажа может быть своя модель - и свои рекомендованные
+        # параметры / размышления этой модели
+        model = self._model_for(block)
+        inf = self._collect_inference_config(for_request=True, model=model, block=block)
+        think, _nudge = self._resolve_reasoning(inf.think, model)
         other = r["b"] if is_a else r["a"]
-        others = [r["hero"]] + ([other] if other in r["active"] else [])
+        others = ([] if r["hero_muted"] else [r["hero"]]) + ([other] if other in r["active"] else [])
         in_scene = [o for o, n in ((r["a_obj"], r["a"]), (r["b_obj"], r["b"]))
                     if n in r["active"]]
         # ОБЩИЙ system-промпт (одинаков для обоих говорящих -> кэш промпта Ollama),
@@ -3712,7 +4151,7 @@ class App(ctk.CTk):
         system_prompt = build_group_system_prompt(
             in_scene, r["hero_obj"],
             environment=self.active.get("environment"),
-            scenario=self.active.get("scenario"),
+            scenario=self._stage_prompt_scn(self.active.get("scenario")),
             system_config=self.active.get("system_config"),
             extra_details=self.dialogue_details_box.get("1.0", "end").strip(), lang=lang)
         sp = system_prompt
@@ -3731,7 +4170,8 @@ class App(ctk.CTk):
         messages = [{"role": "system", "content": sp},
                     {"role": "user", "content": group_chat.build_user_message(
                         recent, speaker, r["hero"], lang, hero_skipped=hero_skipped,
-                        length=length, avg=avg)}]
+                        length=length, avg=avg, hero_muted=r["hero_muted"])}]
+        messages = self._stage_inject(messages, lang)
         opts = inf.to_options()
         # реплика короткая: без потолка модель иногда уходила в бесконечный повтор
         # внутри JSON (минуты ожидания, «стена текста»); потолок - по классу длины,
@@ -3748,7 +4188,9 @@ class App(ctk.CTk):
                 return False
         targets = self._dyn_targets(inf)
         self._dyn_queues = [q for _c, q in targets]    # куда `_fold_segment` кладёт сводки
-        allow_all = len(r["active"]) == 2        # при мьюте говорить можно только с героем
+        # при мьюте персонажа говорить можно только с героем; при мьюте героя -
+        # только с другим персонажем («всем» = тому же одному)
+        allow_all = len(r["active"]) == 2 and not r["hero_muted"]
         group = {"speaker": speaker, "others": others, "lang": lang, "block": block,
                  "targets": targets, "length": length, "speech_cap": speech_cap,
                  "action_cap": group_chat.action_limit(avg), "allow_all": allow_all}
@@ -3784,11 +4226,15 @@ class App(ctk.CTk):
         if not info.get("ok"):
             self._group_stop_chain(None)
             return
+        if not info.get("stage_done") and self._stage_tick(
+                info.get("model") or self.model_var.get(),
+                lambda: self._group_after_turn({**info, "stage_done": True})):
+            return                                     # судья думает / автопауза этапа
         g["chain_left"] -= 1
         r = self._group_roster()
         kind, who = group_chat.after_char(info["speaker"], info.get("to", ""),
                                           r["a"], r["b"], r["hero"], g["queue"],
-                                          solo=r["solo"])
+                                          solo=r["solo"], hero_muted=r["hero_muted"])
         if kind == "stop":                    # второй заглушён: цепочка закончилась
             self._group_stop_chain(None)
             return
@@ -3798,7 +4244,179 @@ class App(ctk.CTk):
         if g["queue"] and group_chat.same(g["queue"][0], who):
             g["queue"].pop(0)
         g["next"] = who
-        self._group_run_next()
+        delay = group_chat.clamp_reply_delay(self._group_delay_var.get())
+        if delay <= 0 or g["pause"] or g["chain_left"] <= 0:
+            self._group_run_next()
+            return
+        # пауза между репликами (ползунок): успеть прочитать
+        g["wait_job"] = self.after(delay * 1000, self._group_wait_done)
+        self.gen_status.configure(text=t("st_group_next_in", n=delay))
+
+    # ------------------------------------------------ «детальный сценарий» ----
+    # Этапы сценария (scenario_stages): в промпт - только пройденные/текущий этап,
+    # у конца запроса - короткое напоминание о текущем; после каждой реплики
+    # персонажа («Диалог», «Группа») - счётчик и, если надо, скрытый запрос «судье».
+    def _stage_fix(self):
+        scn = self.active.get("scenario")
+        n = len(getattr(scn, "stages", []) or [])
+        self._stage = scenario_stages.clean_state(self._stage, n, len(self.history))
+
+    def _stage_prompt_scn(self, scn):
+        """Копия сценария с номером текущего этапа (для prompt_builder)."""
+        if not scenario_stages.active(scn):
+            return scn
+        self._stage_fix()
+        c = copy.copy(scn)
+        c.current_stage = self._stage["idx"]
+        return c
+
+    def _stage_inject(self, messages, lang):
+        """Заметка о текущем этапе у конца запроса (в историю чата не попадает)."""
+        scn = self.active.get("scenario")
+        if not scenario_stages.active(scn) or self.mode_value == "chat":
+            return messages
+        self._stage_fix()
+        return scenario_stages.inject_reminder(
+            messages, scenario_stages.reminder(scn, self._stage, lang))
+
+    def _stage_refresh(self):
+        bar = getattr(self, "_stage_bar", None)
+        if bar is None:
+            return
+        scn = self.active.get("scenario")
+        if not scenario_stages.active(scn) or self.mode_value == "chat":
+            if bar.winfo_manager():
+                bar.pack_forget()
+            return
+        if not bar.winfo_manager():
+            bar.pack(side="left", padx=PAD, pady=PAD_TIGHT, after=self.active_label)
+        self._stage_fix()
+        st = self._stage
+        n = len(scn.stages)
+        stage = scn.stages[st["idx"]]
+        if st["done"]:
+            txt = t("stage_done_lbl", n=n)
+        else:
+            replies = scenario_stages.replies_since(self.history, st["start"])
+            title = stage["title"] or t("stage_untitled", i=st["idx"] + 1)
+            if len(title) > 28:
+                title = title[:27] + "…"
+            if scenario_stages.mode_of(scn) == "replace" and stage["check"]:
+                cnt = f"{replies} ({stage['min']}–{stage['max']})"
+            else:
+                cnt = f"{replies}/{stage['min']}"
+            txt = t("stage_bar_lbl", i=st["idx"] + 1, n=n, title=title, cnt=cnt)
+            if st["paused"]:
+                txt += "  " + t("stage_paused_lbl")
+        self._stage_label.configure(
+            text=txt, text_color=("#B04A00", "#FFA040") if st["paused"] else ("gray10", "gray90"))
+
+    def _stage_apply(self, what):
+        scn = self.active.get("scenario")
+        if not scenario_stages.active(scn) or what in ("none", "check"):
+            self._stage_refresh()
+            return
+        if what in ("advance", "finish"):
+            self._stage = scenario_stages.advance(self._stage, len(self.history), len(scn.stages))
+            if what == "finish":
+                self.gen_status.configure(text=t("st_stage_done"))
+            else:
+                st = scn.stages[self._stage["idx"]]
+                self.gen_status.configure(text=t(
+                    "st_stage_next", title=st["title"] or t("stage_untitled", i=self._stage["idx"] + 1)))
+        elif what == "pause":
+            self._stage = {**self._stage, "paused": True}
+            self.gen_status.configure(text=t("st_stage_pause"))
+        self._stage_refresh()
+
+    def _stage_tick(self, model, cont):
+        """(главный поток) Персонаж ответил. -> True, если продолжение (`cont`)
+        будет вызвано позже (ждём «судью» / автопауза в «Группе»)."""
+        scn = self.active.get("scenario")
+        if not scenario_stages.active(scn) or self.mode_value not in ("dialogue", "group"):
+            return False
+        self._stage_fix()
+        if self._stage.get("fresh"):
+            self._stage = {**self._stage, "fresh": False}   # о переходе уже сказали
+        replies = scenario_stages.replies_since(self.history, self._stage["start"])
+        what = scenario_stages.decide(scn, self._stage, replies)
+        if what != "check":
+            self._stage_apply(what)
+            return False
+        self._stage_token += 1
+        tok = self._stage_token
+        self._stage_conts[tok] = (cont, replies, self._stage["idx"])
+        stage = scn.stages[self._stage["idx"]]
+        msgs = scenario_stages.judge_messages(stage, self.history, i18n.get_lang())
+        opts, keep_alive = self._last_req.get(model) or ({}, None)
+        o = {k: v for k, v in (opts or {}).items() if k == "num_ctx"}   # без перезагрузки модели
+        o.update(temperature=0, num_predict=8)
+        self.gen_status.configure(text=t("st_stage_judge"))
+        self._stage_refresh()
+
+        def work():
+            txt = self._run_hidden(model, msgs, o, keep_alive,
+                                   t("log_stage_judge_req"), t("log_stage_judge_resp"))
+            self.token_queue.put(("__STAGE_JUDGE__", tok, scenario_stages.parse_judge(txt)))
+        threading.Thread(target=work, daemon=True).start()
+        return cont is not None
+
+    def _stage_judge_done(self, tok, yes):
+        entry = self._stage_conts.pop(tok, None)
+        if entry is None:
+            return
+        cont, replies, idx = entry
+        scn = self.active.get("scenario")
+        if tok == self._stage_token and scenario_stages.active(scn) \
+                and self._stage.get("idx") == idx and not self._stage.get("done"):
+            what = scenario_stages.after_judge(scn, self._stage, yes, replies)
+            if what == "none" and self.gen_status.cget("text") == t("st_stage_judge"):
+                self.gen_status.configure(text="")
+            self._stage_apply(what)
+            if what == "pause" and self.mode_value == "group":
+                self._group_stop_chain(None)          # автодиалог ждёт игрока
+                self.gen_status.configure(text=t("st_stage_pause"))
+                return
+        if cont:
+            cont()
+
+    def _on_stage_next(self):
+        scn = self.active.get("scenario")
+        if not scenario_stages.active(scn):
+            return
+        self._stage_fix()
+        self._stage_token += 1                         # ответ «судьи» в пути - уже неважен
+        if self._stage["done"]:
+            return
+        self._stage_apply("finish" if self._stage["idx"] >= len(scn.stages) - 1 else "advance")
+
+    def _on_stage_back(self):
+        scn = self.active.get("scenario")
+        if not scenario_stages.active(scn):
+            return
+        self._stage_fix()
+        self._stage_token += 1
+        if self._stage["done"]:
+            self._stage = {**self._stage, "done": False, "paused": False,
+                           "start": len(self.history), "fresh": True}
+        else:
+            self._stage = scenario_stages.back(self._stage, len(self.history))
+        self._stage_refresh()
+
+    def _group_wait_done(self):
+        g = self._group
+        g["wait_job"] = None
+        if g["running"]:
+            self._group_run_next()
+
+    def _group_cancel_wait(self):
+        job = self._group.get("wait_job")
+        self._group["wait_job"] = None
+        if job:
+            try:
+                self.after_cancel(job)
+            except Exception:
+                pass
 
     # -------------------------------------- предпроверка контекста ----
     def _preflight_context(self, messages, inf, opts, allow_compress=True):
@@ -4199,6 +4817,7 @@ class App(ctk.CTk):
                          digest_window=0, reply_sep="", digest_prompt="",
                          stall_timeout=0, avatar_file="", dyn_char=None, think_timeout=0,
                          group=None):
+        self._last_req[model] = (options, keep_alive)   # для «судьи» этапа (тот же num_ctx)
         orig_messages = list(messages)    # неизменный исходный запрос
         base_messages = orig_messages     # что уйдёт СЛЕДУЮЩЕЙ попыткой
         base_options = options            # для пересборки памяти - без anti-dup правок
@@ -4219,10 +4838,17 @@ class App(ctk.CTk):
             return "", a_, s_
 
         def on_request(payload):
-            # payload - ровно тот словарь, что уходит в requests.post(json=...).
+            # payload - ровно тот словарь, что уходит в requests.post(json=...);
+            # картинки (base64) в логе заменяются короткой пометкой.
+            shown = payload
+            if any(m.get("images") for m in payload.get("messages") or []):
+                shown = dict(payload, messages=[
+                    dict(m, images=[t("log_image_stub", kb=len(i) * 3 // 4 // 1024)
+                                    for i in m["images"]]) if m.get("images") else m
+                    for m in payload["messages"]])
             self.log_queue.put(self._fmt_log_entry(
                 t("log_request", model=model),
-                json.dumps(payload, ensure_ascii=False, indent=2)))
+                json.dumps(shown, ensure_ascii=False, indent=2)))
 
         # --- цикл с авто-перегенерацией: повтор реплики (structured) или
         # зацикливание текста на паре абзацев (обычный стрим - диалог без
@@ -4340,7 +4966,7 @@ class App(ctk.CTk):
                               "repeat_penalty": max(float(options.get("repeat_penalty") or 0), 1.12),
                               "repeat_last_n": max(int(options.get("repeat_last_n") or 0), 256)}
                     if no_think:
-                        if think is not False and "thinking" in self._model_caps:
+                        if think is not False and self._think_off_ok(model):
                             think = False
                         orig_messages = strip_reasoning(orig_messages)
                         base_messages = orig_messages
@@ -4350,6 +4976,25 @@ class App(ctk.CTk):
                 self.log_queue.put(self._fmt_log_entry(
                     t("log_retry_think_gaveup", n=THINK_MAX_RETRIES), msg))
                 had_error = True
+
+            # --- модель ТОЛЬКО размышляла и сама закончила ход без ответа
+            # (Omega-Arsenal: ход обрывается посреди английского «плана»).
+            # Без этого в чат уходил «(пустой ответ)». Перезапрос сразу без
+            # размышлений: тот же механизм, что и после долгих размышлений.
+            if (think_buffer and not full_reply.strip() and not had_error
+                    and not stalled and not think_stalled and not stop_event.is_set()
+                    and think_retries < THINK_MAX_RETRIES):
+                think_retries += 1
+                self.token_queue.put(("__RETRY_EMPTY__", think_retries, THINK_MAX_RETRIES))
+                self.log_queue.put(self._fmt_log_entry(
+                    t("log_retry_empty", i=think_retries, n=THINK_MAX_RETRIES),
+                    "".join(think_buffer)[-1500:]))
+                options = {**options, "seed": random.randint(1, 2**31 - 1)}
+                if think is not False and self._think_off_ok(model):
+                    think = False
+                orig_messages = strip_reasoning(orig_messages)
+                base_messages = orig_messages
+                continue
 
             # Финальная подстраховка: если генерация закончилась САМА (EOS),
             # инкрементальная проверка внутри цикла могла пропустить именно
@@ -4532,8 +5177,10 @@ class App(ctk.CTk):
             # вместо __DONE__: обработчик сам завершит ход и решит, что дальше
             self.token_queue.put(("__GROUP_TURN__", {
                 "ok": bool(got_reply and not had_error and not stopped),
-                "speaker": group["speaker"], "to": g_to}))
+                "speaker": group["speaker"], "to": g_to, "model": model}))
             return
+        if got_reply and not had_error and not stopped:
+            self.token_queue.put(("__REPLY_OK__", model))   # «Диалог»: счётчик этапа
         self.token_queue.put("__DONE__")
 
     # ------------------------------------------------ бегущая память ----
@@ -4579,7 +5226,7 @@ class App(ctk.CTk):
         пустой) либо None при сетевой ошибке. Из фонового потока. <think>
         гасится. `on_tick(nchars, thinking)` - пинги прогресса по мере
         стрима (для счётчика). `stop_event` - прервать по «Стоп»."""
-        think = False if "thinking" in self._model_caps else None
+        think = False if self._think_off_ok(model) else None
         self.log_queue.put(self._fmt_log_entry(
             req_title,
             json.dumps({"model": model, "messages": msgs, "options": options,
@@ -4677,11 +5324,11 @@ class App(ctk.CTk):
     def _rebuild_digest(self):
         if self.generating or self._rebuilding:
             return
-        model = self.model_var.get()
+        model = self._model_for()
         if self._no_model(model):
             messagebox.showwarning(t("memory_title"), t("pick_model_msg"))
             return
-        inf = self._collect_inference_config()
+        inf = self._collect_inference_config(for_request=True)
         K = inf.digest_window or 0
         N = K if K > 0 else 6
         n = len(self.history)
@@ -4887,6 +5534,11 @@ class App(ctk.CTk):
                     self._begin_turn(item[1])        # аватарка перед репликой персонажа
                     # и следующий эмотикон его владельца («Группа» - один из двух персонажей)
                     self._emote_advance(item[2] if len(item) > 2 else "character")
+                elif isinstance(item, tuple) and item and item[0] == "__REPLY_OK__":
+                    if self.mode_value == "dialogue":
+                        self._stage_tick(item[1], None)
+                elif isinstance(item, tuple) and item and item[0] == "__STAGE_JUDGE__":
+                    self._stage_judge_done(item[1], item[2])
                 elif isinstance(item, tuple) and item and item[0] == "__GROUP_TURN__":
                     self._set_generating(False)       # то же, что __DONE__, + планировщик реплик
                     self._append_chat("\n")
@@ -4897,6 +5549,9 @@ class App(ctk.CTk):
                     self.gen_status.configure(
                         text=t("st_retry_think_off" if no_think else "st_retry_think",
                                s=secs, i=i, n=n))
+                elif isinstance(item, tuple) and item and item[0] == "__RETRY_EMPTY__":
+                    _, i, n = item
+                    self.gen_status.configure(text=t("st_retry_empty", i=i, n=n))
                 elif isinstance(item, tuple) and item and item[0] == "__RETRY_STALL__":
                     # только статус (запись в Logs уже сделал воркер) - в чат
                     # ничего не пишем, как и у остальных авто-перезапросов

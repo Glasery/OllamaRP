@@ -15,6 +15,7 @@
   6. Сценарий
   7. Параметры истории      (только story: размер + доп. детали)
 """
+import scenario_stages
 import difflib
 import re
 from typing import List, Optional
@@ -648,18 +649,25 @@ def _environment_block(e: Environment, lang="ru") -> str:
 
 
 def _scenario_block(s: Scenario, lang="ru") -> str:
+    # абзацы внутри поля склеиваются в одну строку: иначе подпись («Ситуация:»)
+    # остаётся только у первого абзаца, а остальные модель читает как
+    # оторванный текст и хуже им следует (проверено на Omega-Arsenal)
+    base = scenario_stages.flatten(s.base_scenario)
+    extra = scenario_stages.flatten(s.additional_params)
     if _is_en(lang):
         lines = ["## Scenario"]
-        if s.base_scenario:
-            lines.append(f"Situation: {s.base_scenario}")
-        if s.additional_params:
-            lines.append(f"Extra conditions: {s.additional_params}")
+        if base:
+            lines.append(f"Situation: {base}")
+        if extra:
+            lines.append(f"Extra conditions: {extra}")
+        lines += scenario_stages.prompt_lines(s, getattr(s, "current_stage", 0), "en")
         return "\n".join(lines)
     lines = ["## Сценарий"]
-    if s.base_scenario:
-        lines.append(f"Ситуация: {s.base_scenario}")
-    if s.additional_params:
-        lines.append(f"Дополнительные условия: {s.additional_params}")
+    if base:
+        lines.append(f"Ситуация: {base}")
+    if extra:
+        lines.append(f"Дополнительные условия: {extra}")
+    lines += scenario_stages.prompt_lines(s, getattr(s, "current_stage", 0), "ru")
     return "\n".join(lines)
 
 

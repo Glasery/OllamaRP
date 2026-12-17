@@ -188,4 +188,11 @@ def normalize_snapshot(d, max_dyn_new: int = 8) -> dict:
         "dialogue_details": _str(d.get("dialogue_details")),
         "story_details": _str(d.get("story_details")),
         "draft": {k: _str(draft_raw.get(k)) for k in ("act", "reply", "story", "chat")},
+        # «детальный сценарий»: этап и начало этапа в истории (зажимается в приложении)
+        "stage": ({"idx": _clamp_int(d["stage"].get("idx"), 0, 10_000),
+                   "start": _clamp_int(d["stage"].get("start"), 0, n),
+                   "paused": bool(d["stage"].get("paused")),
+                   "done": bool(d["stage"].get("done")),
+                   "fresh": bool(d["stage"].get("fresh"))}
+                  if isinstance(d.get("stage"), dict) else None),
     }

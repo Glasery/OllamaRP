@@ -53,6 +53,7 @@ BLOCK_SPECS = {
         "title": "Персонаж",
         "model": Character,
         "dynamic_memory": True,      # форма: галка + текст динамической памяти
+        "model_select": True,        # форма: выбор модели персонажа (Character.model)
         "load": "load_characters",
         "upsert": "upsert_character",
         "delete": "delete_character",
@@ -119,6 +120,7 @@ BLOCK_SPECS = {
             ("base_scenario", "Базовый сценарий", "textbox"),
             ("additional_params", "Доп. параметры", "textbox"),
         ],
+        "stages": True,          # «детальный сценарий» (этапы, см. scenario_stages)
         "seed": lambda: Scenario(
             name="свидание",
             base_scenario="я пришёл на свидание с девушкой в ресторан",
