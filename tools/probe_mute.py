@@ -67,7 +67,7 @@ app._mute_vars["character2"].set(False); app._on_group_mute("character2")
 MSG.clear()
 check("размьют: «Всем» и Лайрис снова в списке", list(app._group_to_menu.cget("values")) == ["Ксана", "Лайрис", "Всем"], app._group_to_menu.cget("values"))
 ok = app._session_load(meta["id"])
-check("загрузка сессии вернула мьют Лайрис", ok and app._group_muted == {"character": False, "character2": True} and app._mute_vars["character2"].get() and list(app._group_to_menu.cget("values")) == ["Ксана"], (app._group_muted, app._group_to_menu.cget("values")))
+check("загрузка сессии вернула мьют Лайрис", ok and app._group_muted == {"character": False, "character2": True, "protagonist": False} and app._mute_vars["character2"].get() and list(app._group_to_menu.cget("values")) == ["Ксана"], (app._group_muted, app._group_to_menu.cget("values")))
 
 # 6) размьют и автодиалог идёт
 app._mute_vars["character2"].set(False); app._on_group_mute("character2")

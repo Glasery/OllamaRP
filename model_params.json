@@ -148,15 +148,16 @@
   "hf.co/bartowski/Celeste-12B-V1.6-GGUF:Q5_K_M": {
    "name": "Celeste-12B-V1.6",
    "key": "celeste",
-   "verified": false,
-   "source": "карточка модели на Hugging Face; стендом ещё не проверено",
+   "verified": true,
+   "source": "стенд 2026-12-17: набор «presence» (балл -1.14, full-premedium)",
    "params": {
-    "temperature": 1.0,
-    "top_p": 1.0,
-    "top_k": 200,
-    "min_p": 0.1,
-    "repeat_penalty": 1.08,
-    "repeat_last_n": 256
+    "temperature": 0.8,
+    "top_p": 0.92,
+    "top_k": 40,
+    "min_p": 0.08,
+    "repeat_penalty": 1.03,
+    "repeat_last_n": 512,
+    "presence_penalty": 0.3
    }
   },
   "tiger-gemma-12b-v3-chatfix:latest": {

@@ -267,6 +267,53 @@ def memory_header(lang="ru") -> str:
     return MEMORY_HEADER_EN if _is_en(lang) else MEMORY_HEADER
 
 
+# Пометка под заголовком памяти. Без неё модель после сборки памяти часто
+# начинала сценарий С НУЛЯ: раздел «Сценарий» описывает, с чего история
+# НАЧАЛАСЬ, и это самое яркое описание «ситуации» в промпте, а память -
+# сухой список фактов. Пометка прямо говорит, что завязка уже пройдена.
+MEMORY_PROGRESS_NOTE = (
+    "Сюжет уже продвинулся дальше начальной ситуации из раздела «Сценарий»: "
+    "та описывает, с чего всё НАЧАЛОСЬ. Не начинай сцену заново и не "
+    "повторяй завязку - продолжай с последних событий из памяти ниже и из "
+    "последних реплик."
+)
+MEMORY_PROGRESS_NOTE_EN = (
+    "The plot has already moved past the starting situation from the "
+    "\"Scenario\" section: that section describes how everything BEGAN. Do "
+    "not restart the scene and do not repeat the setup - continue from the "
+    "latest events in the memory below and from the latest lines."
+)
+
+# Сколько последних записей истории слать как есть, даже если они уже
+# свёрнуты в память. Раньше после каждой сборки памяти (раз в N ходов) модель
+# не видела НИ ОДНОЙ живой реплики - только память и начало сценария - и
+# начинала историю заново. 8 записей = 4 хода диалога или 8 реплик группы.
+MEM_KEEP_RAW_ENTRIES = 8
+
+
+def memory_block(digest: str, lang="ru") -> str:
+    """Блок памяти для конца system-промпта: заголовок, пометка «сюжет уже
+    идёт» и сам текст. Пустая память -> пустая строка (блока нет)."""
+    text = (digest or "").strip()
+    if not text:
+        return ""
+    note = MEMORY_PROGRESS_NOTE_EN if _is_en(lang) else MEMORY_PROGRESS_NOTE
+    return f"\n\n{memory_header(lang)}\n{note}\n\n{text}"
+
+
+def recent_start(digested_upto: int, keep: int = MEM_KEEP_RAW_ENTRIES) -> int:
+    """С какой записи истории слать хвост «как есть»: всё после памяти плюс
+    `keep` последних уже свёрнутых записей (перекрытие). Чётное число, чтобы
+    в «Диалоге» хвост начинался с реплики героя.
+
+    recent_start(0)  -> 0
+    recent_start(6)  -> 0
+    recent_start(24) -> 16
+    """
+    start = max(0, int(digested_upto or 0) - max(0, int(keep)))
+    return start - start % 2
+
+
 DIGEST_SYSTEM = (
     "Ты ведёшь краткую память ролевого чата или истории. Обнови память, "
     "вписав новые события из блока ниже, и сохрани важное из старой памяти. "
@@ -369,6 +416,16 @@ CONSOLIDATE_SYSTEM_EN = (
 )
 
 
+SEGMENT_END_RULE = (
+    "Последним предложением опиши, чем этот кусок закончился: где сейчас "
+    "участники и что происходит в самый последний момент."
+)
+SEGMENT_END_RULE_EN = (
+    "In the last sentence, describe how this chunk ended: where the "
+    "participants are now and what is happening at the very last moment."
+)
+
+
 def build_segment_summary_messages(known_memory: str, entries: list,
                                    system_prompt: str = "", lang="ru") -> list:
     """Сводка ОДНОГО сегмента (N ходов). `known_memory` - уже собранная
@@ -379,10 +436,12 @@ def build_segment_summary_messages(known_memory: str, entries: list,
     known = (known_memory or "").strip()
     if en:
         user = (f"Already known (do not repeat it):\n{known or '(nothing yet)'}\n\n"
-                f"New events:\n{convo}\n\nA brief summary of ONLY the new events:")
+                f"New events:\n{convo}\n\n{SEGMENT_END_RULE_EN}\n\n"
+                f"A brief summary of ONLY the new events:")
     else:
         user = (f"Уже известно (не повторяй это):\n{known or '(пока ничего)'}\n\n"
-                f"Новые события:\n{convo}\n\nКраткая сводка ТОЛЬКО новых событий:")
+                f"Новые события:\n{convo}\n\n{SEGMENT_END_RULE}\n\n"
+                f"Краткая сводка ТОЛЬКО новых событий:")
     default_sys = SEGMENT_SUMMARY_SYSTEM_EN if en else SEGMENT_SUMMARY_SYSTEM
     return [{"role": "system", "content": (system_prompt or "").strip() or default_sys},
             {"role": "user", "content": user}]

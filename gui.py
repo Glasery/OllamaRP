@@ -70,7 +70,8 @@ from prompt_builder import (build_system_prompt, build_group_system_prompt, stri
                             digest_boundary, estimate_tokens, next_num_ctx,
                             is_duplicate_speech, find_repeat_loop,
                             STRUCTURED_DIALOGUE_SCHEMA,
-                            memory_header, digest_system,
+                            memory_block, recent_start,
+                            digest_system,
                             DIGEST_SYSTEM, DIGEST_SYSTEM_EN)
 from preset_ui import PresetManager, TextEditDialog
 from sessions import SessionStore, SessionError, normalize_snapshot
@@ -3840,18 +3841,16 @@ class App(ctk.CTk):
         def _build_recent(hist):
             sp = system_prompt
             if digest_window > 0:
-                if self.chat_digest.strip():
-                    sp = (system_prompt + "\n\n" + memory_header(lang) + "\n"
-                          + self.chat_digest.strip())
-                return sp, hist[self.digested_upto:]
+                # память + живой хвост (с перекрытием - см. recent_start)
+                return (system_prompt + memory_block(self.chat_digest, lang),
+                        hist[recent_start(self.digested_upto):])
             if self.mode_value == "story" and self.story_recap.strip():
                 # пересказ уже собран (или собирается прямо перед этим
                 # вызовом, см. проверку выше) - сырым шлём только то, что
                 # НЕ покрыто пересказом (обычно - только что закоммиченная
                 # реплика pending_user); всё более старое - только пересказом,
                 # иначе контекст рос бы с каждым «Продолжить», как раньше
-                sp = (system_prompt + "\n\n" + memory_header(lang) + "\n"
-                      + self.story_recap.strip())
+                sp = system_prompt + memory_block(self.story_recap, lang)
                 return sp, hist[self.story_recap_upto:]
             return sp, list(hist)
 
@@ -4157,10 +4156,9 @@ class App(ctk.CTk):
         sp = system_prompt
         recent = list(self.history)
         if digest_window > 0:
-            if self.chat_digest.strip():
-                sp = (system_prompt + "\n\n" + memory_header(lang) + "\n"
-                      + self.chat_digest.strip())
-            recent = self.history[self.digested_upto:]
+            # память + живой хвост (с перекрытием - см. recent_start)
+            sp = system_prompt + memory_block(self.chat_digest, lang)
+            recent = self.history[recent_start(self.digested_upto):]
         # длина реплики - случайная на каждый ход (короткая/средняя/развёрнутая),
         # см. group_chat.pick_length; смотрим по ВСЕЙ истории, не только по хвосту
         # средняя длина - ползунок на панели «Сцена» (все потолки от неё)

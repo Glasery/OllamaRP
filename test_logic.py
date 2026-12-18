@@ -721,6 +721,35 @@ def test_build_compress_messages():
     assert "40" in build_compress_messages("x", 5)[0]["content"]
 
 
+def test_memory_tail_and_progress_note():
+    """После сборки памяти модель не должна начинать сценарий заново:
+    хвост истории идёт с перекрытием (последние записи - как есть, даже если
+    уже в памяти), под заголовком памяти - пометка «сюжет уже идёт», а
+    каждая сводка куска кончается тем, чем кусок закончился."""
+    from prompt_builder import (memory_block, recent_start, memory_header,
+                                MEM_KEEP_RAW_ENTRIES, SEGMENT_END_RULE, SEGMENT_END_RULE_EN)
+    assert MEM_KEEP_RAW_ENTRIES == 8
+    assert recent_start(0) == 0 and recent_start(6) == 0
+    assert recent_start(24) == 16 and recent_start(25) == 16   # всегда чётное
+    assert recent_start(24, keep=0) == 24
+    hist = list(range(30))
+    assert hist[recent_start(24):] == list(range(16, 30))    # 8 свёрнутых + 6 новых
+
+    assert memory_block("") == "" and memory_block("   ") == ""
+    b = memory_block("Ярна и Алексей помирились.")
+    assert b.startswith("\n\n" + memory_header())
+    assert "не начинай сцену заново" in b.lower() or "Не начинай сцену заново" in b
+    assert b.rstrip().endswith("Ярна и Алексей помирились.")
+    be = memory_block("They made up.", lang="en")
+    assert "do not restart the scene" in be.lower() and be.rstrip().endswith("They made up.")
+
+    seg = [{"role": "user", "content": "герой заходит в бар"}]
+    assert SEGMENT_END_RULE in build_segment_summary_messages("", seg)[1]["content"]
+    # и со своей инструкцией из Settings - правило в запросе, не в system
+    assert SEGMENT_END_RULE in build_segment_summary_messages("", seg, system_prompt="МОЙ")[1]["content"]
+    assert SEGMENT_END_RULE_EN in build_segment_summary_messages("", seg, lang="en")[1]["content"]
+
+
 def test_layered_memory_messages():
     """Послойная память: сводка одного сегмента и уплотнение.
 

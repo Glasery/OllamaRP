@@ -509,6 +509,9 @@ _FAQ_RU = [
     ("p", "В режиме «Диалог» раз в N ходов всё, что вышло за пределы «Размера "
           "истории», сжимается скрытым запросом в короткую сводку и "
           "подставляется в начало промпта — так контекст не переполняется. "
+          "Последние 4 хода при этом всегда уходят модели целиком, а под "
+          "памятью стоит пометка, что сюжет уже идёт: без этого модель после "
+          "сборки памяти часто начинала сценарий заново. "
           "Для коротких сессий память не нужна: поставьте 0 (поле «Память: "
           "пересборка каждые N ходов» на вкладке «Настройки»)."),
 
@@ -738,7 +741,10 @@ _FAQ_EN = [
     ("p", "In “Dialogue” mode, every N turns everything past the “Story "
           "length” window is compressed by a hidden request into a short "
           "summary and prepended to the prompt — so the context does not "
-          "overflow. For short sessions the memory is not needed: set it to 0 "
+          "overflow. The last 4 turns are always sent to the model in full, and "
+          "the memory carries a note that the plot is already under way: "
+          "without it, the model often restarted the scenario after the memory "
+          "was rebuilt. For short sessions the memory is not needed: set it to 0 "
           "(the “Memory: rebuild every N turns” field on the “Settings” tab)."),
 
     ("q", "What should I choose for the Reasoning setting?"),
