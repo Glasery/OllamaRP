@@ -19,8 +19,11 @@ GUI, здесь перечислены все блоки как есть.
 """
 from models import Character, Protagonist, Environment, Scenario, SystemConfig
 
-BLOCK_ORDER = ("protagonist", "character", "character2", "environment", "scenario",
-               "system_config")
+BLOCK_ORDER = ("protagonist", "character", "character2", "character3", "environment",
+               "scenario", "system_config")
+# Слоты персонажей по порядку. «Диалог» - только первый; «Группа» - первые два
+# обязательны, третий - по желанию («—» = его нет в сцене).
+CHAR_BLOCKS = ("character", "character2", "character3")
 
 BLOCK_SPECS = {
     "protagonist": {
@@ -161,12 +164,16 @@ BLOCK_SPECS["character2"] = {
        if k not in ("seed", "seed_en", "title")},
     "title": "Второй персонаж",
 }
+# ТРЕТИЙ персонаж «Группы» - необязательный, сам при запуске не выбирается.
+BLOCK_SPECS["character3"] = {**BLOCK_SPECS["character2"],
+                             "title": "Третий персонаж (необязательно)"}
 
 # Короткие подписи для строки активных пресетов над чатом.
 SHORT_LABELS = {
     "protagonist": "Вы",
     "character": "Персонаж",
     "character2": "Второй персонаж",
+    "character3": "Третий персонаж",
     "environment": "Локация",
     "scenario": "Сценарий",
     "system_config": "Конфигурация",

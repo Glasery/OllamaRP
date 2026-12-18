@@ -72,6 +72,7 @@ _UI = {
     "lbl_you": {"ru": "Вы", "en": "You"},
     "lbl_character": {"ru": "Персонаж", "en": "Character"},
     "lbl_character2": {"ru": "Второй", "en": "Second"},
+    "lbl_character3": {"ru": "Третий", "en": "Third"},
     "lbl_characters": {"ru": "Персонажи", "en": "Characters"},
     "lbl_location": {"ru": "Локация", "en": "Location"},
     "lbl_scenario": {"ru": "Сценарий", "en": "Scenario"},
@@ -202,8 +203,8 @@ _UI = {
         "ru": "Выберите двух персонажей: «Персонаж» и «Второй персонаж».",
         "en": "Pick two characters: “Character” and “Second character”."},
     "group_err_same_char": {
-        "ru": "Выбран один и тот же персонаж дважды — выберите двух разных.",
-        "en": "The same character is chosen twice — pick two different ones."},
+        "ru": "Выбран один и тот же персонаж дважды — выберите разных.",
+        "en": "The same character is chosen twice — pick different ones."},
     "group_err_name_clash": {
         "ru": "Имя персонажа совпадает с именем героя — модель различает участников по именам. "
               "Переименуйте одного из них.",
@@ -213,12 +214,12 @@ _UI = {
     "group_mute_hero_label": {"ru": "Заглушить: к герою не обращаются",
                               "en": "Mute: nobody addresses the hero"},
     "group_err_hero_needs_two": {
-        "ru": "Героя можно заглушить, только когда оба персонажа в сцене: иначе "
+        "ru": "Героя можно заглушить, только когда в сцене хотя бы два персонажа: иначе "
               "говорить будет не с кем. Сначала включите заглушённого персонажа.",
-        "en": "The hero can be muted only while both characters are in the scene: "
+        "en": "The hero can be muted only while at least two characters are in the scene: "
               "otherwise nobody can talk. Unmute the character first."},
     "group_err_hero_muted_char": {
-        "ru": "Герой заглушён — если заглушить и персонажа, второму будет не с кем "
+        "ru": "Герой заглушён — если заглушить и этого персонажа, оставшемуся будет не с кем "
               "говорить. Сначала снимите «Заглушить» с героя.",
         "en": "The hero is muted — muting a character too would leave the other one "
               "with nobody to talk to. Unmute the hero first."},
@@ -243,15 +244,18 @@ _UI = {
     "st_group_next_in": {"ru": "⏳ следующая реплика через {n} с",
                          "en": "⏳ next line in {n} s"},
     "group_err_both_muted": {
-        "ru": "Нельзя заглушить обоих персонажей — кто-то должен отвечать. Сначала включите второго.",
-        "en": "You cannot mute both characters — someone has to answer. Unmute the other one first."},
+        "ru": "Нельзя заглушить всех персонажей — кто-то должен отвечать. Сначала включите другого.",
+        "en": "You cannot mute every character — someone has to answer. Unmute another one first."},
+    "st_group_muted_some": {
+        "ru": "🔇 {muted} заглушён(а): в сцене остаются {active}",
+        "en": "🔇 {muted} is muted: {active} stay in the scene"},
     "st_group_muted": {
         "ru": "🔇 {muted} заглушён(а): автодиалог недоступен, герой общается только с {active}",
         "en": "🔇 {muted} is muted: auto-dialogue is unavailable, the hero talks only to {active}"},
     "group_err_muted_noauto": {
-        "ru": "«{muted}» заглушён(а): автодиалог и «» Шаг» недоступны, пока кто-то заглушён. "
+        "ru": "Заглушены: {muted}. Автодиалог и «» Шаг» недоступны, пока в сцене один персонаж. "
               "Герой общается только с «{active}». Отключите «Заглушить», чтобы продолжить.",
-        "en": "“{muted}” is muted: auto-dialogue and “» Step” are unavailable while anyone is muted. "
+        "en": "Muted: {muted}. Auto-dialogue and “» Step” are unavailable while only one character is in the scene. "
               "The hero talks only to “{active}”. Turn off “Mute” to continue."},
     "st_group_muted_noauto": {
         "ru": "🔇 Один из персонажей заглушён — автодиалог недоступен. Отключите мьют, чтобы продолжить",
@@ -682,6 +686,17 @@ _UI = {
               "Другие файлы (JPG, PNG без прозрачности) не загрузятся.",
         "en": "Drawn over the interface, switching with every reply in the chat. "
               "Other files (JPG, PNG without transparency) will not load."},
+    "emotes_tags_hint": {
+        "ru": "Под картинкой можно выбрать эмоцию — тогда после реплики персонажа "
+              "приложение покажет подходящую (галка «Эмотикон по эмоции реплики» в "
+              "Настройках). «—» — без подписи.",
+        "en": "Pick an emotion under a picture — after the character's line the app "
+              "will show a matching one (the “Emoticon by the emotion of the line” box in "
+              "Settings). “—” means no label."},
+    "log_emotion_req": {"ru": "ЭМОЦИЯ реплики - запрос ({name})",
+                        "en": "EMOTION of the line - request ({name})"},
+    "log_emotion_resp": {"ru": "ЭМОЦИЯ реплики - ответ ({name})",
+                         "en": "EMOTION of the line - response ({name})"},
     "emotes_add": {"ru": "Добавить эмотиконы…", "en": "Add emoticons…"},
     "list_empty": {"ru": "пока пусто", "en": "empty so far"},
     "list_remove_tip": {"ru": "Убрать", "en": "Remove"},
@@ -943,6 +958,7 @@ _BLOCK_TITLE_EN = {
     "protagonist": "Protagonist (You)",
     "character": "Character",
     "character2": "Second character",
+    "character3": "Third character (optional)",
     "environment": "Location",
     "scenario": "Scenario",
     "system_config": "Configuration prompt",
@@ -1009,6 +1025,7 @@ _INF_LABEL_EN = {
     "show_avatars": "Avatars: photos next to the lines in the chat",
     "show_gallery": "Gallery: “Photo” tabs in the side panels",
     "show_emotes": "Emoticons over the interface (experimental, Windows)",
+    "emote_emotions": "Emoticon by the emotion of the line",
     "structured_dialogue": "Split reply: action + speech (dialogue)",
     "digest_window": "Memory: rebuild every N turns",
     "temperature": "Temperature",
@@ -1053,6 +1070,15 @@ _INF_HELP_EN = {
         "by hand. The “Emoticons” button at the top right temporarily collapses "
         "them so you can reach the left and right menus. Clicks pass through "
         "the pictures. Windows only.",
+    "emote_emotions":
+        "Works together with “Emoticons”, for characters only. Label the pictures "
+        "with emotions in the character's form — after each of their lines the app "
+        "asks the same model, in a separate short hidden request, which emotion "
+        "the line shows, and displays a matching picture. The lines themselves are "
+        "not affected. Costs about a second of GPU work per line; with no labelled "
+        "pictures or with emoticons hidden no requests are sent. If there is no "
+        "matching picture, the next unlabelled one is shown. Off — the pictures "
+        "simply take turns.",
     "structured_dialogue":
         "Dialogue mode only. The model answers in exactly two parts: "
         "action/feelings (italic in the chat) and, separately, the spoken "
@@ -1176,8 +1202,8 @@ def block_title(block: str) -> str:
 def field_label(block: str, attr: str) -> str:
     from blocks import BLOCK_SPECS
     if _lang == "en":
-        # «второй персонаж» - те же поля и подписи, что у «персонажа»
-        key = ("character" if block == "character2" else block, attr)
+        # второй и третий персонажи - те же поля и подписи, что у «персонажа»
+        key = ("character" if block in ("character2", "character3") else block, attr)
         if key in _FIELD_LABEL_EN:
             return _FIELD_LABEL_EN[key]
     for a, label, _w in BLOCK_SPECS[block]["fields"]:

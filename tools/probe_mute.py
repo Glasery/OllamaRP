@@ -29,9 +29,9 @@ check("кнопки ▶ Авто и » Шаг нажимаются (не сер�
 check("статус объясняет мьют", "заглушён" in app.gen_status.cget("text"), app.gen_status.cget("text"))
 check("в строке сцены у Лайрис значок мьюта", "Лайрис 🔇" in app.active_label.cget("text"), app.active_label.cget("text"))
 n1 = len(REQS); MSG.clear(); app._on_group_auto(); pump(lambda: True, 10)
-check("«▶ Авто» при мьюте: алерт про мьют, запросов нет", len(REQS) == n1 and idle() and len(MSG) == 1 and "заглушён" in MSG[0] and "автодиалог" in MSG[0] and "Ксана" in MSG[0] and "Лайрис" in MSG[0], MSG)
+check("«▶ Авто» при мьюте: алерт про мьют, запросов нет", len(REQS) == n1 and idle() and len(MSG) == 1 and "Заглушены: Лайрис" in MSG[0] and "Автодиалог" in MSG[0] and "Ксана" in MSG[0] and "Лайрис" in MSG[0], MSG)
 MSG.clear(); app._on_group_step(); pump(lambda: True, 10)
-check("«» Шаг» при мьюте: тот же алерт, запросов нет", len(REQS) == n1 and idle() and len(MSG) == 1 and "заглушён" in MSG[0], MSG)
+check("«» Шаг» при мьюте: тот же алерт, запросов нет", len(REQS) == n1 and idle() and len(MSG) == 1 and "Заглушены: Лайрис" in MSG[0], MSG)
 
 n2 = hero("Привет!", "Всем")                 # «Всем» при мьюте = только Ксана
 pump(lambda: idle() and len(REQS) > n2, 400)
@@ -67,7 +67,7 @@ app._mute_vars["character2"].set(False); app._on_group_mute("character2")
 MSG.clear()
 check("размьют: «Всем» и Лайрис снова в списке", list(app._group_to_menu.cget("values")) == ["Ксана", "Лайрис", "Всем"], app._group_to_menu.cget("values"))
 ok = app._session_load(meta["id"])
-check("загрузка сессии вернула мьют Лайрис", ok and app._group_muted == {"character": False, "character2": True, "protagonist": False} and app._mute_vars["character2"].get() and list(app._group_to_menu.cget("values")) == ["Ксана"], (app._group_muted, app._group_to_menu.cget("values")))
+check("загрузка сессии вернула мьют Лайрис", ok and app._group_muted == {"character": False, "character2": True, "character3": False, "protagonist": False} and app._mute_vars["character2"].get() and list(app._group_to_menu.cget("values")) == ["Ксана"], (app._group_muted, app._group_to_menu.cget("values")))
 
 # 6) размьют и автодиалог идёт
 app._mute_vars["character2"].set(False); app._on_group_mute("character2")

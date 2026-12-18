@@ -340,7 +340,7 @@ def test_block_specs_consistent_with_models():
             assert wtype in ("entry", "textbox"), f"{block}: неизвестный виджет {wtype!r}"
 
         if "seed" not in spec:                 # "character2": общий список с "character", примеров нет
-            assert block == "character2", f"{block}: нет seed"
+            assert block in ("character2", "character3"), f"{block}: нет seed"
             continue
         seeded = spec["seed"]()
         assert isinstance(seeded, spec["model"]), f"{block}: seed() вернул не тот тип"
@@ -1489,7 +1489,7 @@ def test_default_seed_presets_ru_and_en():
     to_dict/from_dict; английский пример без кириллицы."""
     cyr = re.compile("[А-Яа-яЁё]")
     for block, spec in BLOCK_SPECS.items():
-        if block == "character2":              # без своих примеров (общий список с "character")
+        if block in ("character2", "character3"):   # без своих примеров (общий список с "character")
             assert "seed" not in spec and "seed_en" not in spec
             continue
         ru, en = spec["seed"](), spec["seed_en"]()
@@ -1875,11 +1875,15 @@ def test_group_chat_logic():
     «кто говорит дальше» (после героя / после персонажа / старт автодиалога)."""
     import group_chat as g
     # состав
-    assert g.roster_error("Виктар", "Ксана", "Лайрис") == ""
-    assert g.roster_error("Виктар", "", "Лайрис") == "missing" and g.roster_error("В", "К", " ") == "missing"
-    assert g.roster_error("В", "Ксана", " ксана ") == "same_char"
-    assert g.roster_error("Ксана", "ксана", "Лайрис") == "name_clash"
-    assert g.roster_error("", "Ксана", "Лайрис") == ""                 # имя героя не задано - не конфликт
+    assert g.roster_error("Виктар", ["Ксана", "Лайрис"]) == ""
+    assert g.roster_error("Виктар", ["Ксана", "Лайрис", "Мира"]) == ""
+    assert g.roster_error("Виктар", ["", "Лайрис"]) == "missing" and g.roster_error("В", ["К", " "]) == "missing"
+    assert g.roster_error("В", ["К"]) == "missing" and g.roster_error("В", ["К", "Л", ""]) == "missing"
+    assert g.roster_error("В", ["Ксана", " ксана "]) == "same_char"
+    assert g.roster_error("В", ["Ксана", "Лайрис", "лайрис"]) == "same_char"
+    assert g.roster_error("Ксана", ["ксана", "Лайрис"]) == "name_clash"
+    assert g.roster_error("Мира", ["Ксана", "Лайрис", "Мира"]) == "name_clash"
+    assert g.roster_error("", ["Ксана", "Лайрис"]) == ""               # имя героя не задано - не конфликт
     # лимит реплик автодиалога
     assert g.clamp_turns(20) == 20 and g.clamp_turns("7") == 7 and g.clamp_turns(" 5 ") == 5
     for bad in ("", "x", None, True, [], {}):
@@ -1922,29 +1926,132 @@ def test_group_chat_logic():
 
     # планировщик
     a, b, h = "Ксана", "Лайрис", "Виктар"
-    assert g.other_char(a, a, b) == b and g.other_char("лайрис", a, b) == a
-    assert g.least_recent(a, b, []) == a                                   # никто не говорил
-    only_a = [{"speaker": a}, {"speaker": h}]
-    assert g.least_recent(a, b, only_a) == b                               # говорила только Ксана
+    two = [a, b]
+    assert g.by_silence(two, []) == [a, b]                               # никто не говорил - по порядку
+    assert g.by_silence(two, [{"speaker": a}, {"speaker": h}]) == [b, a]
     both = [{"speaker": b}, {"speaker": a}, {"speaker": h}]
-    assert g.least_recent(a, b, both) == b                                 # Лайрис говорила давнее
-    assert g.after_hero(a, a, b, both) == [a] and g.after_hero("лайрис", a, b, both) == [b]
-    assert g.after_hero("", a, b, both) == [b, a]                          # «Всем»: давнее говорившая первой
-    assert g.after_hero("кто-то", a, b, []) == [a, b]
-    assert g.after_char(a, b, a, b, h, []) == ("char", b)                  # адресована другой - отвечает она
-    assert g.after_char(a, h, a, b, h, []) == ("hero", h)                  # герою - ждём героя
-    assert g.after_char(a, "", a, b, h, []) == ("char", b)                 # «все» - отвечает другой
-    assert g.after_char(a, h, a, b, h, [b]) == ("char", b)                 # очередь обязательных ответов важнее
+    assert g.after_hero(a, two, both) == [a] and g.after_hero("лайрис", two, both) == [b]
+    assert g.after_hero("", two, both) == [b, a]                         # «Всем»: давнее говорившая первой
+    assert g.after_hero("кто-то", two, []) == [a, b]
+    assert g.after_char(a, b, two, h, []) == ("char", b)                 # адресована другой - отвечает она
+    assert g.after_char(a, h, two, h, []) == ("hero", h)                 # герою - ждём героя
+    assert g.after_char(a, "", two, h, []) == ("char", b)                # «все» - отвечает другой
+    assert g.after_char(a, h, two, h, [b]) == ("char", b)                # очередь обязательных ответов важнее
     # один говорящий (второй заглушён): отвечает только он, другому отвечать некому
-    assert g.after_hero("", a, b, both, solo=b) == [b] and g.after_hero(a, a, b, [], solo=b) == [b]
-    assert g.after_char(b, h, a, b, h, [], solo=b) == ("hero", h)      # обратилась к герою - ждём
-    assert g.after_char(b, "", a, b, h, [], solo=b) == ("stop", "")    # ко «всем» - цепочка кончилась
-    assert g.after_char(b, a, a, b, h, [], solo=b) == ("stop", "")
-    assert g.pick_start(a, b, h, []) == (a, False)
-    assert g.pick_start(a, b, h, [{"speaker": h, "to": b}]) == (b, False)
-    assert g.pick_start(a, b, h, [{"speaker": h, "to": ""}, {"speaker": a}]) == (b, False)
-    assert g.pick_start(a, b, h, [{"speaker": a, "to": h}]) == (b, True)   # к герою обратились, он промолчал
-    assert g.pick_start(a, b, h, [{"speaker": b, "to": a}]) == (a, False)
+    assert g.after_hero("", [b], both) == [b] and g.after_hero(a, [b], []) == [b]
+    assert g.after_char(b, h, [b], h, []) == ("hero", h)                 # обратилась к герою - ждём
+    assert g.after_char(b, "", [b], h, []) == ("stop", "")               # ко «всем» - цепочка кончилась
+    assert g.after_char(b, a, [b], h, []) == ("stop", "")
+    assert g.pick_start(two, h, []) == (a, False)
+    assert g.pick_start(two, h, [{"speaker": h, "to": b}]) == (b, False)
+    assert g.pick_start(two, h, [{"speaker": h, "to": ""}, {"speaker": a}]) == (b, False)
+    assert g.pick_start(two, h, [{"speaker": a, "to": h}]) == (b, True)  # к герою обратились, он промолчал
+    assert g.pick_start(two, h, [{"speaker": b, "to": a}]) == (a, False)
+    assert g.overlooked(b, a, two, [{"speaker": x} for x in (a, b) * 9]) == ""   # вдвоём забыть некого
+
+
+def test_group_three_characters_planner():
+    """Третий персонаж «Группы»: очередь на троих - адресату слово сразу, «всем» -
+    дольше всех молчащему; двое не могут вытеснить третьего из сцены."""
+    import group_chat as g
+    a, b, c, h = "Ксана", "Лайрис", "Мира", "Виктар"
+    tri = [a, b, c]
+    sp = lambda *names: [{"speaker": n} for n in names]
+    assert g.after_hero("", tri, sp(c, a, h)) == [b, c, a]               # молчавшая - первой
+    assert g.after_hero("мира", tri, []) == [c]
+    assert g.after_char(a, c, tri, h, [], sp(b, a)) == ("char", c)       # адресату
+    assert g.after_char(a, "", tri, h, [], sp(c, b, a)) == ("char", c)   # «всем» - дольше молчащей
+    assert g.after_char(b, "", tri, h, [c, a], sp(b)) == ("char", c)     # очередь после «Всем» героя
+    assert g.after_char(a, h, tri, h, [], sp(a)) == ("hero", h)
+    assert g.after_char(a, h, tri, h, [], sp(c, b, a), hero_muted=True) == ("char", c)
+    # один из троих заглушён: остаются двое, автодиалог живёт
+    assert g.after_char(a, c, [a, b], h, [], sp(c, b, a)) == ("char", b)
+    assert g.pick_start(tri, h, sp(a, b)) == (c, False)
+    assert g.pick_start(tri, h, [{"speaker": a, "to": h}]) == (b, True)
+    assert g.pick_start(tri, h, [{"speaker": a, "to": c}]) == (c, False)
+    # «забытая» третья
+    assert g.overlooked(b, a, tri, sp(c, a, b, a)) == ""                 # молчит 3 реплики - рано
+    assert g.overlooked(b, a, tri, sp(c, a, h, b, a, b, a)) == c         # 4 реплики персонажей (герой не в счёт)
+    assert g.overlooked(c, a, tri, sp(b, a, c, a, c, a)) == b
+    # весь автодиалог, где двое говорят только друг с другом
+    hist, queue, spk, said = [], [], a, []
+    for _ in range(20):
+        said.append(spk)
+        to = {a: b, b: a, c: a}[spk]
+        hist.append({"speaker": spk, "to": to})
+        _k, who = g.after_char(spk, to, tri, h, queue, hist)
+        if queue and g.same(queue[0], who):
+            queue.pop(0)
+        else:
+            silent = g.overlooked(who, spk, tri, hist)
+            if silent:
+                queue, who = [who], silent
+        spk = who
+    assert said.count(c) >= 3 and all(x != y for x, y in zip(said, said[1:])), said
+
+
+def test_third_character_block():
+    """Слот третьего персонажа: та же форма и хранилище, что у первых двух,
+    примеров нет, подписи на обоих языках; мьют третьего переживает сессию."""
+    import i18n
+    from blocks import CHAR_BLOCKS
+    from sessions import normalize_snapshot
+    assert CHAR_BLOCKS == ("character", "character2", "character3")
+    assert [b for b in BLOCK_ORDER if b in CHAR_BLOCKS] == list(CHAR_BLOCKS)
+    s1, s3 = BLOCK_SPECS["character"], BLOCK_SPECS["character3"]
+    assert s3["upsert"] == s1["upsert"] and s3["fields"] == s1["fields"] and "seed" not in s3
+    old = i18n.get_lang()
+    try:
+        for lg in ("ru", "en"):
+            i18n.set_lang(lg)
+            assert i18n.field_labels("character3") == i18n.field_labels("character")
+            titles = [i18n.block_title(b) for b in CHAR_BLOCKS]
+            assert len(set(titles)) == 3 and i18n.t("lbl_character3")
+    finally:
+        i18n.set_lang(old)
+    assert normalize_snapshot({"group": {"muted": ["character3"]}})["group"]["muted"] == ["character3"]
+
+
+def test_emotions_logic():
+    """Эмотикон по эмоции реплики (emotions.py): запрос и схема на двух языках,
+    разбор ответа, параметры без перезагрузки модели, выбор картинки по подписям,
+    хранение подписей в карточке и галочки в настройках."""
+    import emotions as e
+    assert len(e.EMOTIONS) == 10 and len(set(e.labels("ru"))) == len(set(e.labels("en"))) == 10
+    assert e.schema("ru")["properties"]["emotion"]["enum"] == e.labels("ru")
+    m = e.build_messages("*хмурится*\nУйди.", "Привет", "ru")
+    assert [x["role"] for x in m] == ["system", "user"] and "злость" in m[0]["content"]
+    assert m[1]["content"].index("Привет") < m[1]["content"].index("Уйди.")
+    assert "Собеседник" not in e.build_messages("Уйди.")[1]["content"]
+    assert "anger" in e.build_messages("Go.", "Hi", "en")[0]["content"]
+    assert len(e.build_messages("а" * 9999, "б" * 9999)[1]["content"]) < 3500
+    # размер контекста - как у реплики (иначе Ollama перезагрузит модель)
+    assert e.options({"num_ctx": 16384, "temperature": 1.5, "stop": ["x"], "num_gpu": None}) == {
+        "num_ctx": 16384, "temperature": 0, "num_predict": e.MAX_TOKENS}
+    assert e.options(None) == {"temperature": 0, "num_predict": e.MAX_TOKENS}
+    assert e.parse('{"emotion": "злость"}') == "anger" == e.parse('{"emotion": "Anger"}')
+    assert e.parse("Грусть.") == "sadness"
+    for bad in (None, "", "{", "[]", '{"emotion": 5}', '{"emotion": "голод"}', "?", 7):
+        assert e.parse(bad) == "", bad
+    # выбор картинки
+    f = ["a", "b", "c", "d", "e"]
+    tg = {"a": "anger", "c": "anger", "d": "joy"}
+    assert e.pick(f, tg, "joy", 0) == 3
+    assert e.pick(f, tg, "anger", 0) == 2 and e.pick(f, tg, "anger", 2) == 0     # две злых - чередуются
+    assert e.pick(f, tg, "fear", 0) == 1 and e.pick(f, tg, "fear", 1) == 4       # нет такой - неподписанные
+    assert e.pick(["a", "d"], tg, "fear", 1) == 1                                # и их нет - прежняя
+    assert e.pick(f, tg, "", 3) == 3 and e.pick([], tg, "joy", 5) == 0 and e.pick(f, None, "joy", 4) == 0
+    # карточка
+    c = Character(name="К", emotes=["a", "b"], emote_tags={"a": "joy"})
+    assert Character.from_dict(c.to_dict()).emote_tags == {"a": "joy"}
+    assert Character.from_dict({"id": "x"}).emote_tags == {}
+    assert Character.from_dict({"id": "x", "emote_tags": {"a": "голод", "b": 3, "c": "fear", "": "joy"}}
+                               ).emote_tags == {"c": "fear"}
+    assert Character.from_dict({"id": "x", "emote_tags": ["a"]}).emote_tags == {}
+    # настройка
+    assert InferenceConfig().emote_emotions is True and InferenceConfig.from_dict({}).emote_emotions is True
+    off = InferenceConfig.from_dict(InferenceConfig(emote_emotions=False).to_dict())
+    assert off.emote_emotions is False and "emote_emotions" not in off.to_options()
 
 
 def test_group_system_prompt_and_digest_labels():
@@ -2848,9 +2955,9 @@ def test_group_hero_mute_and_delay():
     хранится в настройках и зажимается в [0, 30] с."""
     import group_chat as g
     a, b, h = "Ксана", "Лайрис", "Виктар"
-    assert g.after_char(a, h, a, b, h, []) == ("hero", h)
-    assert g.after_char(a, h, a, b, h, [], hero_muted=True) == ("char", b)
-    assert g.after_char(a, "", a, b, h, [], hero_muted=True) == ("char", b)
+    assert g.after_char(a, h, [a, b], h, []) == ("hero", h)
+    assert g.after_char(a, h, [a, b], h, [], hero_muted=True) == ("char", b)
+    assert g.after_char(a, "", [a, b], h, [], hero_muted=True) == ("char", b)
     um = g.build_user_message([], a, h, hero_muted=True)
     assert "не обращайся" in um and "не ответил" not in um
     assert "do not address" in g.build_user_message([], a, h, "en", hero_muted=True)

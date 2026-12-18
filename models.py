@@ -11,6 +11,7 @@ from typing import Optional
 import uuid
 
 from dynamic_memory import DYN_MEMORY_LIMIT, clamp_limit
+from emotions import clean_tags
 from model_params import clean_params
 from group_chat import (AUTO_TURNS_DEFAULT, clamp_turns, REPLY_LEN_DEFAULT, clamp_reply_len,
                         REPLY_DELAY_DEFAULT, clamp_reply_delay)
@@ -57,6 +58,8 @@ class Character:
     gallery: list = field(default_factory=list)   # ГАЛЕРЕЯ: имена файлов, только вкладка «Фото»
     emotes: list = field(default_factory=list)    # ЭМОТИКОНЫ: PNG-силуэты на прозрачном
                                                   # фоне, меняются на каждый ответ; поверх интерфейса
+    emote_tags: dict = field(default_factory=dict)   # подписи эмотиконов: имя файла -> эмоция
+                                                  # (ключ emotions.EMOTIONS); без подписи - нет ключа
     # Фото в промпт модели НЕ попадают.
     dyn_enabled: bool = False    # ДИНАМИЧЕСКАЯ ПАМЯТЬ включена (только у собеседника;
                                   # см. dynamic_memory.py)
@@ -91,6 +94,7 @@ class Character:
         kwargs["params"] = clean_params(d.get("params"))
         kwargs["gallery"] = _str_list(d.get("gallery"))
         kwargs["emotes"] = _str_list(d.get("emotes"))
+        kwargs["emote_tags"] = clean_tags(d.get("emote_tags"))
         # typical_phrases заменило неиспользовавшееся first_message; старые
         # записи на диске читаем как задел (пусто у всех, кто его не трогал).
         kwargs["typical_phrases"] = _s(d.get("typical_phrases")) or _s(d.get("first_message"))
@@ -256,6 +260,8 @@ class InferenceConfig:
     show_avatars: bool = True           # АВАТАРЫ: фото рядом с репликами в чате (диалог)
     show_gallery: bool = True           # ГАЛЕРЕЯ: вкладки «Фото» в боковых панелях (диалог)
     show_emotes: bool = False           # ЭМОТИКОНЫ поверх интерфейса (экспериментально, Windows)
+    emote_emotions: bool = True         # эмотикон персонажа - по эмоции реплики (скрытый запрос;
+                                        # только если картинки подписаны, см. emotions.py)
     group_turns: Optional[int] = AUTO_TURNS_DEFAULT  # лимит реплик автодиалога (режим «Группа»)
     group_reply_len: Optional[int] = REPLY_LEN_DEFAULT  # средняя длина реплики «Группы», симв. речи
     group_reply_delay: Optional[int] = REPLY_DELAY_DEFAULT  # пауза между репликами «Группы», с
@@ -347,6 +353,7 @@ class InferenceConfig:
             show_gallery=sg if isinstance(sg, bool) else True,
             show_emotes=se if isinstance(se, bool) else False,
             emotes_mode=em,
+            emote_emotions=d.get("emote_emotions") is not False,
             group_turns=clamp_turns(d.get("group_turns")),
             group_reply_len=clamp_reply_len(d.get("group_reply_len")),
             group_reply_delay=clamp_reply_delay(d.get("group_reply_delay")),

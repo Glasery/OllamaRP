@@ -20,12 +20,13 @@ from tkinter import filedialog, messagebox
 import customtkinter as ctk
 
 import dynamic_memory
+import emotions
 import i18n
 import model_params
 import photos
 import scenario_stages
 from i18n import t
-from blocks import BLOCK_SPECS
+from blocks import BLOCK_SPECS, CHAR_BLOCKS
 from ollama_client import chat_stream, list_models, OllamaError
 from prompt_builder import build_field_generation_messages
 
@@ -121,8 +122,13 @@ class _PhotoListSection:
     сами файлы импортирует `add_cb(path) -> имя` (бросает PhotoError)."""
     THUMB = 64            # максимальная сторона превью, px
     PER_ROW = 6
+    TAG_W = 112           # ширина ячейки с выбором эмоции
+    TAG_PER_ROW = 4
 
-    def __init__(self, dlg, parent, title, hint, add_text, names, add_cb, png_only=False):
+    def __init__(self, dlg, parent, title, hint, add_text, names, add_cb, png_only=False,
+                 tags=None):
+        # tags (dict имя файла -> эмоция) - под превью появляется выбор эмоции
+        self.tags = dict(tags) if tags is not None else None
         self.dlg = dlg
         self.names = list(names or [])
         self._add_cb = add_cb
@@ -149,13 +155,16 @@ class _PhotoListSection:
             w.destroy()
         self._imgs = []
         store = self.dlg._store
+        tagged = self.tags is not None
+        per_row = self.TAG_PER_ROW if tagged else self.PER_ROW
+        cell_w = self.TAG_W if tagged else self.THUMB
         if not self.names:
             ctk.CTkLabel(self._grid, text=t("list_empty"), text_color="gray").grid(
                 row=0, column=0, sticky="w")
             return
         for i, name in enumerate(self.names):
             cell = ctk.CTkFrame(self._grid, fg_color="transparent")
-            cell.grid(row=i // self.PER_ROW, column=i % self.PER_ROW,
+            cell.grid(row=i // per_row, column=i % per_row,
                       padx=PAD_TIGHT, pady=PAD_TIGHT, sticky="n")
             path = store.photo_path(name)
             pil = photos.load_rgba(path) if path else None
@@ -170,13 +179,29 @@ class _PhotoListSection:
                 lbl = ctk.CTkLabel(cell, text="?", width=self.THUMB, height=self.THUMB,
                                    fg_color=("gray85", "gray20"), corner_radius=6)
             lbl.pack()
-            ctk.CTkButton(cell, text="×", width=self.THUMB, height=20,
+            if tagged:
+                lang = i18n.get_lang()
+                var = ctk.StringVar(value=emotions.label(self.tags.get(name, ""), lang) or "—")
+                ctk.CTkOptionMenu(
+                    cell, variable=var, values=["—"] + emotions.labels(lang), width=cell_w,
+                    height=22, font=ctk.CTkFont(size=11), dynamic_resizing=False,
+                    command=lambda v, n=name: self._set_tag(n, v)).pack(pady=(2, 0))
+            ctk.CTkButton(cell, text="×", width=cell_w, height=20,
                           fg_color="gray30", hover_color="#a33333",
                           command=lambda n=name: self.remove(n)).pack(pady=(2, 0))
+
+    def _set_tag(self, name, word):
+        key = emotions.parse(word)
+        if key:
+            self.tags[name] = key
+        else:
+            self.tags.pop(name, None)
 
     def remove(self, name):
         if name in self.names:
             self.names.remove(name)
+        if self.tags:
+            self.tags.pop(name, None)
         self.render()
 
     def _add(self):
@@ -244,10 +269,13 @@ class PresetEditDialog(_ModalToplevel):
                 self, frame, t("gallery_label"), "", t("gallery_add"),
                 getattr(obj, "gallery", []) if obj is not None else [],
                 add_cb=store.import_photo)
-            self._emotes = _PhotoListSection(                  # ЭМОТИКОНЫ (PNG-силуэты)
-                self, frame, t("emotes_label"), t("emotes_hint"), t("emotes_add"),
-                getattr(obj, "emotes", []) if obj is not None else [],
-                add_cb=store.import_emote, png_only=True)
+            # ЭМОТИКОНЫ (PNG-силуэты); у персонажей - с подписями эмоций
+            tags = getattr(obj, "emote_tags", {}) if block in CHAR_BLOCKS else None
+            self._emotes = _PhotoListSection(
+                self, frame, t("emotes_label"),
+                t("emotes_hint") + (" " + t("emotes_tags_hint") if tags is not None else ""),
+                t("emotes_add"), getattr(obj, "emotes", []) if obj is not None else [],
+                add_cb=store.import_emote, png_only=True, tags=tags)
 
         self._widgets = {}                    # attr -> (widget, wtype)
         for attr, _label, wtype in self.spec["fields"]:
@@ -318,6 +346,9 @@ class PresetEditDialog(_ModalToplevel):
             values["photo"] = self._photo_name
             values["gallery"] = list(self._gallery.names)
             values["emotes"] = list(self._emotes.names)
+            if self._emotes.tags is not None:
+                values["emote_tags"] = {n: e for n, e in self._emotes.tags.items()
+                                        if n in self._emotes.names}
         if not values.get("name"):
             messagebox.showwarning(t("preset_name_title"), t("preset_name_msg"),
                                    parent=self)

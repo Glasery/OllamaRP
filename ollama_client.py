@@ -14,7 +14,9 @@ from typing import Iterator, Optional
 
 import requests
 
-OLLAMA_URL = "http://localhost:11434"
+# Именно 127.0.0.1, а не localhost: Windows сначала пробует IPv6 (::1), где Ollama
+# не слушает, и теряет ~2 с на КАЖДОМ запросе (замер 2026-12-18: 2.04 с против 0.001 с).
+OLLAMA_URL = "http://127.0.0.1:11434"
 
 
 class OllamaError(Exception):

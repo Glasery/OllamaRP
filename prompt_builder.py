@@ -932,7 +932,7 @@ def build_group_system_prompt(characters: list, protagonist: "Optional[Protagoni
         hero_part = ""
     head = (GROUP_INSTRUCTIONS_EN if en else GROUP_INSTRUCTIONS).format(
         chars=chars, hero_part=hero_part)
-    if len(names) == 1:                      # второй персонаж заглушён: в сцене только этот
+    if len(names) == 1:                      # остальные заглушены: в сцене только этот
         head += (" Right now there is no other character in the scene: speak only "
                  "to the protagonist." if en else
                  " Сейчас в сцене нет других персонажей: обращайся только к герою.")
@@ -964,6 +964,7 @@ _FIELD_GEN_INTRO = {
                    "(им управляет игрок) в текстовом ролплее.",
     "character": "Ты придумываешь детали для карточки персонажа в текстовом ролплее.",
     "character2": "Ты придумываешь детали для карточки персонажа в текстовом ролплее.",
+    "character3": "Ты придумываешь детали для карточки персонажа в текстовом ролплее.",
     "environment": "Ты придумываешь детали обстановки/локации для текстового ролплея.",
     "scenario": "Ты придумываешь детали завязки сценария для текстового ролплея.",
     "system_config": "Ты формулируешь общие правила поведения модели для "
@@ -976,6 +977,7 @@ _FIELD_GEN_INTRO_EN = {
                    "(controlled by the player) in a text roleplay.",
     "character": "You invent details for a character's card in a text roleplay.",
     "character2": "You invent details for a character's card in a text roleplay.",
+    "character3": "You invent details for a character's card in a text roleplay.",
     "environment": "You invent details of the setting/location for a text roleplay.",
     "scenario": "You invent details of the scenario's setup for a text roleplay.",
     "system_config": "You state general rules for the model's behaviour in a "

@@ -1,5 +1,5 @@
 """
-Режим «Группа»: сцена с ДВУМЯ персонажами и главным героем-наблюдателем.
+Режим «Группа»: сцена с двумя-тремя персонажами и главным героем-наблюдателем.
 Персонажи говорят друг с другом сами (автодиалог), герой молчит, пока игрок не
 вмешается; любой участник может обратиться к конкретному собеседнику.
 
@@ -10,7 +10,7 @@
 Принципы:
 - ОДИН запрос = ОДНА реплика одного персонажа. Так голоса не сливаются и у
   каждого своя динамическая память.
-- Все запросы делят ОДИН общий system-промпт (обе карточки, сцена, память), а
+- Все запросы делят ОДИН общий system-промпт (все карточки, сцена, память), а
   «чей ход» добавляется В КОНЕЦ запроса вместе со стенограммой: префикс
   запроса не меняется при смене говорящего, и Ollama переиспользует кэш
   промпта (иначе при каждой смене говорящего пересчитывался бы весь контекст).
@@ -20,10 +20,11 @@
 - Запись истории: {"role": "user"|"assistant", "content": "*действие*\\nречь",
   "speaker": имя, "to": имя адресата или "" (= всем)}. Герой - "user",
   персонажи - "assistant" (проверка повторов и память диалога работают как есть).
+- `chars` в функциях ниже - имена НЕЗАГЛУШЁННЫХ персонажей сцены по порядку слотов.
 """
 import re
 
-MAX_CHARS = 2                  # персонажей в сцене (+ герой = 3 участника)
+SILENT_MAX = 4                 # столько реплик персонажей подряд без участия третьего - он вступает сам
 MANUAL_CHAIN = 3               # реплик подряд после реплики героя (без автодиалога)
 AUTO_TURNS_DEFAULT = 20        # лимит реплик одного запуска автодиалога
 AUTO_TURNS_MIN = 1
@@ -90,23 +91,19 @@ def _norm(name) -> str:
     return re.sub(r"\s+", " ", str(name or "")).strip().lower()
 
 
-def roster_error(hero: str, a: str, b: str) -> str:
-    """Проверка состава сцены. -> "" (всё хорошо) или код:
-    "missing" (не выбран персонаж / пустое имя), "same_char" (один и тот же
-    персонаж дважды), "name_clash" (имена совпадают с именем героя - по именам
-    модель различает участников)."""
-    na, nb, nh = _norm(a), _norm(b), _norm(hero)
-    if not na or not nb:
+def roster_error(hero: str, chars: list) -> str:
+    """Проверка состава сцены (`chars` - имена выбранных персонажей, заглушённые
+    тоже). -> "" (всё хорошо) или код: "missing" (меньше двух / пустое имя),
+    "same_char" (один и тот же персонаж дважды), "name_clash" (имя совпадает
+    с именем героя - по именам модель различает участников)."""
+    names = [_norm(c) for c in chars]
+    if len(names) < 2 or not all(names):
         return "missing"
-    if na == nb:
+    if len(set(names)) < len(names):
         return "same_char"
-    if nh and nh in (na, nb):
+    if _norm(hero) in names:
         return "name_clash"
     return ""
-
-
-def other_char(speaker: str, a: str, b: str) -> str:
-    return b if _norm(speaker) == _norm(a) else a
 
 
 def same(x, y) -> bool:
@@ -277,7 +274,7 @@ def directive(speaker: str, hero: str = "", lang: str = "ru", *, first: bool = F
             parts.append("The last line was addressed to you - react to it.")
         if hero_muted and hero:
             parts.append(f"{hero} stays silent and does not take part in the conversation - "
-                         "do not address them, talk to the other character.")
+                         "do not address them, talk to the characters in the scene.")
         elif hero_skipped and hero:
             parts.append(f"{hero} did not answer and stays silent.")
     else:
@@ -293,7 +290,7 @@ def directive(speaker: str, hero: str = "", lang: str = "ru", *, first: bool = F
             parts.append("Последняя реплика адресована тебе - отреагируй на неё.")
         if hero_muted and hero:
             parts.append(f"{hero} молчит и в разговоре не участвует - не обращайся "
-                         "к нему, разговаривай с другим персонажем.")
+                         "к нему, разговаривай с персонажами сцены.")
         elif hero_skipped and hero:
             parts.append(f"{hero} не ответил и молчит.")
     lt = length_text(length, lang, avg)
@@ -554,71 +551,72 @@ def tidy_reply(action: str, speech: str, speech_limit: int = MAX_SPEECH_CHARS,
 
 
 # ------------------------------------------------------------- планировщик ----
-def last_speakers(entries: list, a: str, b: str) -> list:
-    """Имена персонажей a/b в порядке от самого недавнего говорящего."""
-    out = []
-    for e in reversed(entries or []):
-        for n in (a, b):
-            if same(e.get("speaker"), n) and not any(same(n, x) for x in out):
-                out.append(n)
-    return out
+def _find(name, chars: list) -> str:
+    """Имя из `chars` или "" (нет такого / «всем»)."""
+    return next((c for c in chars if same(c, name)), "")
 
 
-def least_recent(a: str, b: str, entries: list) -> str:
-    """Кто из двух персонажей говорил давнее (не говорил вовсе - тот первым;
-    никто - a)."""
-    recent = last_speakers(entries, a, b)
-    if not recent:
-        return a
-    if len(recent) == 1:
-        return other_char(recent[0], a, b)
-    return recent[-1]
+def by_silence(chars: list, entries: list) -> list:
+    """Персонажи в порядке «кто дольше молчит»: не говорившие - первыми (по
+    порядку слотов), потом говорившие давнее."""
+    last = {c: -1 for c in chars}
+    for i, e in enumerate(entries or []):
+        c = _find(e.get("speaker"), chars)
+        if c:
+            last[c] = i
+    return sorted(chars, key=lambda c: last[c])        # сортировка устойчивая
 
 
-def after_hero(to: str, a: str, b: str, entries: list, solo: str = "") -> list:
+def after_hero(to: str, chars: list, entries: list) -> list:
     """Реплика героя -> очередь ОБЯЗАТЕЛЬНЫХ ответов. Адресован один персонаж -
-    отвечает он; «всем»/не ясно - отвечают оба, первым тот, кто говорил давнее.
-    `solo` - имя ЕДИНСТВЕННОГО незаглушённого персонажа: отвечает только он."""
-    if solo:
-        return [solo]
-    if same(to, a):
-        return [a]
-    if same(to, b):
-        return [b]
-    first = least_recent(a, b, entries)
-    return [first, other_char(first, a, b)]
+    отвечает он; «всем»/не ясно - отвечают все, первым тот, кто говорил давнее."""
+    one = _find(to, chars)
+    return [one] if one else by_silence(chars, entries)
 
 
-def after_char(speaker: str, to: str, a: str, b: str, hero: str, queue: list,
-               solo: str = "", hero_muted: bool = False):
+def after_char(speaker: str, to: str, chars: list, hero: str, queue: list,
+               entries: list = (), hero_muted: bool = False):
     """Реплика персонажа -> что дальше: ("char", имя) / ("hero", имя) /
     ("stop", ""). Сначала очередь обязательных ответов (после «Всем» героя);
-    потом по адресату: герою - ждём героя; другому персонажу или «всем» -
-    отвечает другой персонаж. При `solo` (второй заглушён) другому отвечать
-    некому: обратились к герою - ждём его, иначе цепочка просто заканчивается."""
-    if solo:
-        return ("hero", hero) if (hero and same(to, hero)) else ("stop", "")
+    потом по адресату: герою - ждём героя; персонажу - отвечает он; «всем» -
+    тот из остальных, кто дольше молчит. Персонаж в сцене один (остальные
+    заглушены): обратился к герою - ждём его, иначе цепочка заканчивается."""
+    to_hero = bool(hero) and same(to, hero)
+    rest = [c for c in chars if not same(c, speaker)]
+    if not rest:
+        return ("hero", hero) if to_hero else ("stop", "")
     if queue:
         return "char", queue[0]
-    if hero and same(to, hero) and not hero_muted:   # заглушённого героя не ждём
+    if to_hero and not hero_muted:                     # заглушённого героя не ждём
         return "hero", hero
-    return "char", other_char(speaker, a, b)
+    return "char", _find(to, rest) or by_silence(rest, entries)[0]
 
 
-def pick_start(a: str, b: str, hero: str, entries: list):
+def overlooked(nxt: str, speaker: str, chars: list, entries: list) -> str:
+    """Про кого забыли: двое могут бесконечно обращаться друг к другу, и третий
+    выпал бы из сцены. -> персонаж (не `nxt` и не `speaker`), молчавший
+    SILENT_MAX и больше реплик персонажей подряд, иначе "". Он вступает
+    первым, а `nxt` отвечает сразу после него."""
+    rest = [c for c in chars if not same(c, speaker) and not same(c, nxt)]
+    for c in by_silence(rest, entries):
+        n = 0
+        for e in reversed(entries or []):
+            if same(e.get("speaker"), c):
+                break
+            n += bool(_find(e.get("speaker"), chars))
+        if n >= SILENT_MAX:
+            return c
+    return ""
+
+
+def pick_start(chars: list, hero: str, entries: list):
     """Кто говорит первым при запуске автодиалога/«Шага». -> (имя, hero_skipped).
-    Пустая сцена - персонаж a. Последним говорил герой - тот, к кому он
-    обратился (иначе давнее говоривший). Последним говорил персонаж - другой
-    (если реплика была адресована герою, герой «промолчал»)."""
+    Тот, к кому обратились в последней реплике; иначе - кто дольше молчит
+    (пустая сцена - первый персонаж), но не тот, кто только что говорил.
+    Последняя реплика персонажа была адресована герою - герой «промолчал»."""
     if not entries:
-        return a, False
-    last = entries[-1]
-    spk = last.get("speaker")
-    to = last.get("to")
-    if same(spk, a) or same(spk, b):
-        return other_char(spk, a, b), bool(hero) and same(to, hero)
-    if same(to, a):
-        return a, False
-    if same(to, b):
-        return b, False
-    return least_recent(a, b, entries), False
+        return chars[0], False
+    spk, to = entries[-1].get("speaker"), entries[-1].get("to")
+    rest = [c for c in chars if not same(c, spk)] or list(chars)
+    skipped = bool(hero) and same(to, hero) and not same(spk, hero)
+    return _find(to, rest) or by_silence(rest, entries)[0], skipped

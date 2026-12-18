@@ -50,6 +50,7 @@ from tkinter import messagebox, filedialog
 import customtkinter as ctk
 
 import dynamic_memory
+import emotions
 import group_chat
 import copy
 import scenario_stages
@@ -59,7 +60,7 @@ import overlay
 import photos
 from i18n import t
 import help_texts
-from blocks import BLOCK_SPECS, BLOCK_ORDER
+from blocks import BLOCK_SPECS, BLOCK_ORDER, CHAR_BLOCKS
 from inference_spec import INFERENCE_FIELDS
 from models import InferenceConfig, EMOTES_MODES
 from storage import PresetStore
@@ -70,7 +71,7 @@ from prompt_builder import (build_system_prompt, build_group_system_prompt, stri
                             digest_boundary, estimate_tokens, next_num_ctx,
                             is_duplicate_speech, find_repeat_loop,
                             STRUCTURED_DIALOGUE_SCHEMA,
-                            memory_block, recent_start,
+                            memory_block, recent_start, MEM_KEEP_RAW_ENTRIES,
                             digest_system,
                             DIGEST_SYSTEM, DIGEST_SYSTEM_EN)
 from preset_ui import PresetManager, TextEditDialog
@@ -257,7 +258,8 @@ class App(ctk.CTk):
         # «Группа»: временно заглушённые персонажи (block -> bool). Заглушённый
         # молчит и «отсутствует» в сцене: герой общается с оставшимся, автодиалог
         # недоступен; ничего не пишется ему в динамическую память
-        self._group_muted = {"character": False, "character2": False, "protagonist": False}
+        self._group_muted = {b: False for b in (*CHAR_BLOCKS, "protagonist")}
+        self._group_right = "character2"   # чей эмотикон/фото справа: говоривший последним из 2-го и 3-го
         self._speaker_tag = None
         self._dyn_limit = dynamic_memory.DYN_MEMORY_LIMIT   # из Settings, обновляется при запуске запросов
         self.token_queue = queue.Queue()
@@ -301,6 +303,13 @@ class App(ctk.CTk):
         self._overlays = {}
         self._ov_job = None
         self._emote_idx = {}
+        # эмотикон по эмоции реплики (emotions.py): _emo_blocks - у кого из персонажей
+        # это действует в текущей генерации; _emo_seq/_emo_latest - номер последнего
+        # запроса персонажа (ответ на старую реплику отбрасывается)
+        self._emo_blocks = frozenset()
+        self._emo_seq = 0
+        self._emo_latest = {}
+        self._emo_thread = None
         self._emotes_mode = _saved.emotes_mode
         self._ignore_char_models = bool(_saved.ignore_char_models)
         self._gallery_idx = {}
@@ -867,6 +876,7 @@ class App(ctk.CTk):
         self._dyn_segs = {}              # block -> переключатель динамической памяти
         self._mute_rows = {}             # block -> строка с переключателем «Заглушить»
         self._mute_vars = {}
+        self._mute_switches = {}
         self.block_rows = {b: self._make_selector_row(panel, b) for b in BLOCK_ORDER}
 
         # --- «Группа»: лимит реплик автодиалога ---
@@ -1049,14 +1059,16 @@ class App(ctk.CTk):
                 command=lambda v, b=block: self._on_dyn_state_pick(b, v))
             seg.pack(side="left", fill="x", expand=True)
             self._dyn_segs[block] = seg
-        if block in ("character", "character2", "protagonist"):
+        if block in (*CHAR_BLOCKS, "protagonist"):
             # «Группа»: временный мьют (виден только в этом режиме, см. _apply_mode_view);
             # у героя - персонажи к нему не обращаются и автодиалог не встаёт
             mrow = ctk.CTkFrame(row, fg_color="transparent")
             mvar = tk.BooleanVar(value=bool(self._group_muted.get(block)))
-            ctk.CTkSwitch(mrow, text=t("group_mute_hero_label" if block == "protagonist"
-                                       else "group_mute_label"), variable=mvar,
-                          command=lambda b=block: self._on_group_mute(b)).pack(anchor="w")
+            sw = ctk.CTkSwitch(mrow, text=t("group_mute_hero_label" if block == "protagonist"
+                                            else "group_mute_label"), variable=mvar,
+                               command=lambda b=block: self._on_group_mute(b))
+            sw.pack(anchor="w")
+            self._mute_switches[block] = sw
             self._mute_rows[block] = mrow
             self._mute_vars[block] = mvar
         return row
@@ -1066,7 +1078,7 @@ class App(ctk.CTk):
         герой общается с оставшимся, автодиалог недоступен."""
         want = bool(self._mute_vars[block].get())
         if block == "protagonist":
-            if want and (self._group_muted.get("character") or self._group_muted.get("character2")):
+            if want and len(self._group_active_blocks()) < 2:
                 self._mute_vars[block].set(False)
                 messagebox.showinfo(t("group_err_title"), t("group_err_hero_needs_two"))
                 return
@@ -1076,14 +1088,11 @@ class App(ctk.CTk):
             if not self.generating:
                 self.gen_status.configure(text=t("st_group_hero_muted") if want else "")
             return
-        other = "character2" if block == "character" else "character"
-        if want and self._group_muted.get(other):
+        left = [b for b in self._group_active_blocks() if b != block]
+        if want and (not left or (len(left) < 2 and self._group_muted.get("protagonist"))):
             self._mute_vars[block].set(False)
-            messagebox.showinfo(t("group_err_title"), t("group_err_both_muted"))
-            return
-        if want and self._group_muted.get("protagonist"):
-            self._mute_vars[block].set(False)
-            messagebox.showinfo(t("group_err_title"), t("group_err_hero_muted_char"))
+            messagebox.showinfo(t("group_err_title"), t(
+                "group_err_hero_muted_char" if left else "group_err_both_muted"))
             return
         self._group_muted[block] = want
         if self._group_running():
@@ -1093,12 +1102,39 @@ class App(ctk.CTk):
         self._refresh_active_label()
         self._sync_group_ui()
         self._overlay_reposition()
-        if want and r["solo"]:
-            muted_name = r["b"] if block == "character2" else r["a"]
-            self.gen_status.configure(text=t("st_group_muted", muted=muted_name,
-                                             active=r["solo"]))
+        if want and r["active"]:
+            obj = self.active.get(block)
+            self.gen_status.configure(text=t(
+                "st_group_muted" if r["solo"] else "st_group_muted_some",
+                muted=obj.name if obj else "?", active=", ".join(r["active"])))
         elif not self.generating:
             self.gen_status.configure(text="")
+
+    def _group_blocks(self) -> list:
+        """Слоты персонажей «Группы»: первые два - всегда, третий - если выбран."""
+        return [b for b in CHAR_BLOCKS if b != "character3" or self.active.get(b) is not None]
+
+    def _group_active_blocks(self) -> list:
+        return [b for b in self._group_blocks() if not self._group_muted.get(b)]
+
+    def _group_fix_mutes(self):
+        """Состав сцены мог измениться (третьего убрали, загружено сохранение):
+        заглушение не должно оставить сцену без говорящих."""
+        m = self._group_muted
+        if self.active.get("character3") is None:
+            m["character3"] = False
+        if not self._group_active_blocks():
+            m.update({b: False for b in CHAR_BLOCKS})
+        if len(self._group_active_blocks()) < 2:
+            m["protagonist"] = False
+        try:
+            for b, var in self._mute_vars.items():
+                if bool(var.get()) != bool(m.get(b)):
+                    var.set(bool(m.get(b)))
+            self._mute_switches["character3"].configure(
+                state="disabled" if self.active.get("character3") is None else "normal")
+        except (AttributeError, KeyError, tk.TclError):
+            pass                               # окно ещё строится
 
     def _refresh_dyn_toggles(self):
         """Переключатели динамической памяти под выбранных персонажей."""
@@ -1118,7 +1154,7 @@ class App(ctk.CTk):
             return
         state = next((st for st in dynamic_memory.STATES
                       if t(f"dyn_state_{st}") == label), "off")
-        for o in (obj, *[self.active.get(b) for b in ("character", "character2")
+        for o in (obj, *[self.active.get(b) for b in CHAR_BLOCKS
                          if self.active.get(b) is not None and self.active[b].id == obj.id]):
             dynamic_memory.set_state(o, state)
         try:
@@ -1170,7 +1206,7 @@ class App(ctk.CTk):
                        else self._render_model_params if spec["attr"] == "use_model_params"
                        else None)
                 w = ctk.CTkCheckBox(panel, text="", command=cmd)
-                if spec["attr"] == "show_emotes" and not overlay.AVAILABLE:
+                if spec["attr"] in ("show_emotes", "emote_emotions") and not overlay.AVAILABLE:
                     w.configure(state="disabled")      # не Windows / нет Pillow
                 w.pack(anchor="w", padx=PAD, pady=(PAD_TIGHT, 0))
             elif kind == "stoplist":
@@ -1314,18 +1350,17 @@ class App(ctk.CTk):
 
     def _char_blocks(self) -> tuple:
         """Персонажи, которые сейчас отвечают: «Диалог» - собеседник,
-        «Группа» - оба (кроме заглушённых); в остальных режимах - никто."""
+        «Группа» - все в сцене (кроме заглушённых); в остальных режимах - никто."""
         if self.mode_value == "dialogue":
             return ("character",)
         if self.mode_value == "group":
-            muted = getattr(self, "_group_muted", {}) or {}
-            return tuple(b for b in ("character", "character2") if not muted.get(b))
+            return tuple(self._group_active_blocks())
         return ()
 
     def _char_obj(self, block):
         """Персонаж блока, если его модель/параметры сейчас в силе: режим
         «Диалог»/«Группа» и галочка «Игнорировать…» снята. Иначе None."""
-        if block not in ("character", "character2") or self.mode_value not in ("dialogue", "group"):
+        if block not in CHAR_BLOCKS or self.mode_value not in ("dialogue", "group"):
             return None
         v = getattr(self, "_ignore_char_var", None)
         if v is not None and v.get():
@@ -1659,9 +1694,9 @@ class App(ctk.CTk):
                     self.block_rows["system_config"]]
         elif mode == "group":
             rows = [self.block_rows["protagonist"], self.block_rows["character"],
-                    self.block_rows["character2"], self.block_rows["environment"],
-                    self.block_rows["scenario"], self.block_rows["system_config"],
-                    self.group_params_section]
+                    self.block_rows["character2"], self.block_rows["character3"],
+                    self.block_rows["environment"], self.block_rows["scenario"],
+                    self.block_rows["system_config"], self.group_params_section]
         elif mode == "story":
             rows = [self.block_rows["protagonist"], self.story_char_section,
                     self.block_rows["scenario"], self.block_rows["system_config"],
@@ -2143,16 +2178,22 @@ class App(ctk.CTk):
     def _side_owner(self, panel_block):
         """Чей пресет показывает панель/окно стороны. Обычно: слева герой,
         справа персонаж. В «Группе» героя-наблюдателя не показываем: слева
-        первый персонаж, справа второй."""
+        первый персонаж, справа второй или третий - кто говорил последним."""
         if self.mode_value == "group":
-            return {"protagonist": "character", "character": "character2"}.get(
-                panel_block, panel_block)
+            return {"protagonist": "character",
+                    "character": self._group_right_block()}.get(panel_block, panel_block)
         return panel_block
+
+    def _group_right_block(self):
+        shown = [b for b in self._group_active_blocks() if b != "character"]
+        if self._group_right in shown:
+            return self._group_right
+        return shown[0] if shown else "character2"
 
     def _owner_side(self, owner):
         """Сторона экрана для эмотикона владельца (None - не показывается)."""
         if self.mode_value == "group":
-            return {"character": "left", "character2": "right"}.get(owner)
+            return {"character": "left", self._group_right_block(): "right"}.get(owner)
         return "left" if owner == "protagonist" else "right"
 
     def _set_tab(self, tabs, name):
@@ -2394,9 +2435,63 @@ class App(ctk.CTk):
         i = self._emote_idx.get(block, 0) % len(files)
         return self._photo_pil(self.store.photo_path(files[i]))
 
-    def _emote_advance(self, block):
-        """Новый ответ в чате: эмотикон этой стороны -> следующий по кругу."""
-        if len(self._owner_files(block, "emotes")) > 1:
+    def _emotion_blocks(self) -> frozenset:
+        """(главный поток) Персонажи, чей эмотикон выбирается по эмоции реплики:
+        галка включена, эмотиконы на экране, у персонажа больше одной картинки и
+        хотя бы одна подписана. У остальных картинки меняются по кругу."""
+        if not (self._emotes_on() and self._setting_on("emote_emotions")):
+            return frozenset()
+        out = set()
+        for b in self._char_blocks():
+            files = self._owner_files(b, "emotes")
+            tags = getattr(self.active.get(b), "emote_tags", None) or {}
+            if len(files) > 1 and any(tags.get(f) for f in files):
+                out.add(b)
+        return frozenset(out)
+
+    def _emotion_ask(self, model, options, keep_alive, block):
+        """(фоновый поток) Реплика готова и уже в истории -> спросить её эмоцию
+        в ОТДЕЛЬНОМ потоке: ни «Отправить», ни следующая реплика её не ждут."""
+        obj = self.active.get(block)
+        if obj is None or not self.history:
+            return
+        lang = i18n.get_lang()
+        msgs = emotions.build_messages(
+            self.history[-1]["content"],
+            self.history[-2]["content"] if len(self.history) > 1 else "", lang)
+        self._emo_seq += 1
+        seq = self._emo_latest[block] = self._emo_seq
+        name, char_id = obj.name or "?", obj.id
+
+        def work():
+            txt = self._run_hidden(model, msgs, emotions.options(options), keep_alive,
+                                   t("log_emotion_req", name=name),
+                                   t("log_emotion_resp", name=name),
+                                   response_format=emotions.schema(lang))
+            self.token_queue.put(("__EMOTION__", block, char_id, seq, emotions.parse(txt)))
+        self._emo_thread = threading.Thread(target=work, daemon=True)
+        self._emo_thread.start()
+
+    def _emotion_done(self, block, char_id, seq, emotion):
+        """(главный поток) Эмоция известна -> подходящая картинка. Не разобрали /
+        ответ устарел / персонажа сменили - картинка остаётся прежней."""
+        obj = self.active.get(block)
+        if not emotion or self._emo_latest.get(block) != seq or obj is None or obj.id != char_id:
+            return
+        self._emote_idx[block] = emotions.pick(
+            self._owner_files(block, "emotes"), getattr(obj, "emote_tags", None),
+            emotion, self._emote_idx.get(block, 0))
+        side = self._owner_side(block)
+        if side is not None:
+            self._overlay_place(side)
+
+    def _emote_advance(self, block, step=True):
+        """Новый ответ в чате: эмотикон этой стороны -> следующий по кругу
+        (step=False - картинку выберет эмоция реплики, см. _emotion_done)."""
+        if self.mode_value == "group" and block != "character" and block != self._group_right:
+            self._group_right = block          # справа - тот, кто сейчас говорит
+            self._refresh_photo_panels()
+        if step and len(self._owner_files(block, "emotes")) > 1:
             self._emote_idx[block] = self._emote_idx.get(block, 0) + 1
         side = self._owner_side(block)
         if side is not None:
@@ -2661,6 +2756,8 @@ class App(ctk.CTk):
         """Автовыбор первого пресета каждого блока, чтобы приложение было
         рабочим сразу после запуска."""
         for block in BLOCK_ORDER:
+            if block == "character3":       # третий - только по желанию пользователя
+                continue
             presets = self._load_block_presets(block)
             if block == "character2":       # второй персонаж - другой, чем первый (если есть)
                 first_id = getattr(self.active.get("character"), "id", None)
@@ -2723,9 +2820,8 @@ class App(ctk.CTk):
         Обновляем меню и, если активный пресет удалён/переименован,
         подстраиваем self.active и выбранное значение."""
         presets = self._load_block_presets(block)
-        # «персонаж» и «второй персонаж» - один список пресетов: обновляем оба
-        for blk in (("character", "character2") if block in ("character", "character2")
-                    else (block,)):
+        # у всех слотов персонажей один список пресетов: обновляем все
+        for blk in (CHAR_BLOCKS if block in CHAR_BLOCKS else (block,)):
             active = self.active.get(blk)
             if active is not None:
                 match = next((p for p in presets if p.id == active.id), None)
@@ -2736,7 +2832,7 @@ class App(ctk.CTk):
                 self._refresh_block_menu(blk)
 
         # список персонажей story-режима тоже мог поехать
-        if block in ("character", "character2"):
+        if block in CHAR_BLOCKS:
             by_id = {p.id: p for p in presets}
             self.story_characters = [by_id[c.id] for c in self.story_characters
                                      if c.id in by_id]
@@ -2746,6 +2842,7 @@ class App(ctk.CTk):
         self._refresh_active_label()
 
     def _refresh_active_label(self):
+        self._group_fix_mutes()
         self._stage_refresh()
         def nm(block):
             obj = self.active.get(block)
@@ -2760,12 +2857,10 @@ class App(ctk.CTk):
                      f"{t('lbl_scenario')}: {nm('scenario')}",
                      f"{t('lbl_configuration')}: {nm('system_config')}"]
         elif self.mode_value == "group":
-            mute = {b: (" 🔇" if self._group_muted.get(b) else "")
-                    for b in ("character", "character2")}
-            hero_mute = " 🔇" if self._group_muted.get("protagonist") else ""
-            parts = [f"{t('lbl_you')}: {nm('protagonist')}{hero_mute}",
-                     f"{t('lbl_character')}: {nm('character')}{mute['character']}",
-                     f"{t('lbl_character2')}: {nm('character2')}{mute['character2']}",
+            def who(block, lbl):
+                return f"{t(lbl)}: {nm(block)}{' 🔇' if self._group_muted.get(block) else ''}"
+            parts = [who("protagonist", "lbl_you"),
+                     *[who(b, f"lbl_{b}") for b in self._group_blocks()],
                      f"{t('lbl_location')}: {nm('environment')}",
                      f"{t('lbl_scenario')}: {nm('scenario')}",
                      f"{t('lbl_configuration')}: {nm('system_config')}"]
@@ -3058,8 +3153,8 @@ class App(ctk.CTk):
         """[(персонаж, очередь сводок)] - чья динамическая память сейчас
         ОБНОВЛЯЕТСЯ: состояние «Обновление» (не «Выкл»/«Чтение») и память
         диалога включена (`digest_window` > 0 - на ней всё и держится).
-        «Диалог»: активный персонаж (очередь `dyn_new`). «Группа»: оба
-        персонажа, у каждого своя очередь (`dyn_q`). Только из UI-потока."""
+        «Диалог»: активный персонаж (очередь `dyn_new`). «Группа»: все
+        персонажи, у каждого своя очередь (`dyn_q`). Только из UI-потока."""
         inf = inf or self._collect_inference_config()
         if (inf.digest_window or 0) <= 0:
             return []
@@ -3069,10 +3164,8 @@ class App(ctk.CTk):
                 return [(ch, self.dyn_new)]
         elif self.mode_value == "group":
             out = []
-            for blk in ("character", "character2"):
+            for blk in self._group_active_blocks():   # заглушённых в сцене нет
                 ch = self.active.get(blk)
-                if self._group_muted.get(blk):
-                    continue                     # заглушён: в сцене отсутствует
                 if dynamic_memory.dyn_state(ch) == "update":
                     out.append((ch, self.dyn_q.setdefault(ch.id, [])))
             return out
@@ -3135,8 +3228,7 @@ class App(ctk.CTk):
         """(главный поток) Записать новую динамическую память: в активные
         объекты (собеседник диалога / персонажи story) и в сохранённый пресет
         - только это поле, чтобы не затереть правки, сделанные в форме."""
-        for obj in (self.active.get("character"), self.active.get("character2"),
-                    *self.story_characters):
+        for obj in (*(self.active.get(b) for b in CHAR_BLOCKS), *self.story_characters):
             if obj is not None and obj.id == char_id:
                 obj.dyn_memory = text
         try:
@@ -3216,7 +3308,7 @@ class App(ctk.CTk):
         if self.mode_value == "story":
             who = ", ".join(c.name for c in self.story_characters if c.name)
         elif self.mode_value == "group":
-            who = " + ".join(self.active[b].name for b in ("character", "character2")
+            who = " + ".join(self.active[b].name for b in CHAR_BLOCKS
                              if self.active.get(b) and self.active[b].name)
         elif self.mode_value == "dialogue":
             o = self.active.get("character")
@@ -3371,20 +3463,16 @@ class App(ctk.CTk):
         grp = d.get("group") or {}
         self._group_turns_var.set(str(group_chat.clamp_turns(grp.get("turns"))))
         raw_muted = grp.get("muted") or []
-        muted = [b for b in raw_muted if b in ("character", "character2")]
-        if len(muted) > 1:
-            muted = muted[:1]                      # заглушить можно только одного
-        self._group_muted = {b: b in muted for b in ("character", "character2")}
-        # героя - только когда оба персонажа в сцене
-        self._group_muted["protagonist"] = "protagonist" in raw_muted and not muted
-        for b, var in self._mute_vars.items():
-            var.set(self._group_muted.get(b, False))
+        self._group_muted = {b: b in raw_muted for b in (*CHAR_BLOCKS, "protagonist")}
+        self._group_right = "character2"
+        self._group_fix_mutes()
         self._history_backup, self._details_backup = [], ""
         self._just_compressed = False
         self._render_memory()
         self._load_chat_segments(d.get("chat"))
         self._end_turn()
         self._emote_idx = {}
+        self._emo_latest = {}
 
         mode = d.get("mode") if d.get("mode") in self._MODES else "dialogue"
         self._on_mode_change(mode)
@@ -3575,6 +3663,7 @@ class App(ctk.CTk):
             for key, lbl in (("protagonist", t("lbl_protagonist")),
                              ("character", t("lbl_character")),
                              ("character2", t("lbl_character2")),
+                             ("character3", t("lbl_character3")),
                              ("environment", t("lbl_location")),
                              ("scenario", t("lbl_scenario")),
                              ("system_config", t("lbl_configuration"))):
@@ -3879,6 +3968,7 @@ class App(ctk.CTk):
         # Новый Event на каждую генерацию - переиспользовать один нельзя,
         # иначе он останется выставленным и следующая генерация оборвётся сразу.
         self.stop_event = threading.Event()
+        self._emo_blocks = self._emotion_blocks()
         self._set_generating(True)
         threading.Thread(
             target=self._generate_worker,
@@ -3911,37 +4001,38 @@ class App(ctk.CTk):
         return bool(self._group.get("running"))
 
     def _group_roster(self) -> dict:
-        """Состав сцены: герой (имя), два персонажа (объекты и имена) + код
-        ошибки состава (см. group_chat.roster_error)."""
+        """Состав сцены. `in_scene` - [(слот, имя, объект)] незаглушённых
+        персонажей, `active` - их имена, `solo` - имя, если такой один;
+        `err` - код ошибки состава (см. group_chat.roster_error)."""
         hero_obj = self.active.get("protagonist")
         hero = ((hero_obj.name or "").strip() if hero_obj else "") or t("lbl_you")
-        a_obj, b_obj = self.active.get("character"), self.active.get("character2")
-        a = (a_obj.name or "").strip() if a_obj else ""
-        b = (b_obj.name or "").strip() if b_obj else ""
-        err = group_chat.roster_error(hero, a, b)
-        if not err and a_obj is not None and b_obj is not None and a_obj.id == b_obj.id:
-            err = "same_char"
-        muted = {blk: bool(self._group_muted.get(blk)) for blk in ("character", "character2")}
-        active = [n for n, blk in ((a, "character"), (b, "character2")) if not muted[blk]]
-        return {"hero_obj": hero_obj, "hero": hero, "a_obj": a_obj, "a": a,
-                "b_obj": b_obj, "b": b, "err": err, "muted": muted, "active": active,
+        slots = []
+        for b in self._group_blocks():
+            o = self.active.get(b)
+            slots.append((b, (o.name or "").strip() if o else "", o))
+        err = group_chat.roster_error(hero, [n for _b, n, _o in slots])
+        in_scene = [s for s in slots if not self._group_muted.get(s[0])]
+        active = [n for _b, n, _o in in_scene]
+        return {"hero_obj": hero_obj, "hero": hero, "err": err,
+                "in_scene": in_scene, "active": active,
+                "muted_names": [s[1] for s in slots if s not in in_scene],
                 "solo": active[0] if len(active) == 1 else "",
-                "hero_muted": bool(self._group_muted.get("protagonist")) and len(active) == 2}
+                "hero_muted": bool(self._group_muted.get("protagonist")) and len(active) >= 2}
 
     def _group_to_name(self) -> str:
         """Выбранный адресат реплики героя: имя персонажа или "" (= всем)."""
         v = self._group_to_var.get()
         solo = self._group_roster()["solo"]
         if solo:
-            return solo                          # второй заглушён - говорить можно только с этим
+            return solo                          # остальные заглушены - говорить можно только с этим
         return "" if v == t("group_to_all") else v
 
     def _refresh_group_to_menu(self):
-        """Список адресатов под выбранных персонажей: [первый, второй, Всем]."""
+        """Список адресатов под выбранных персонажей: [имена..., Всем]."""
         r = self._group_roster()
         values = [n for n in r["active"] if n]
-        if len(r["active"]) == 2:
-            values.append(t("group_to_all"))     # «Всем» - только когда есть кому ответить обоим
+        if len(r["active"]) >= 2:
+            values.append(t("group_to_all"))     # «Всем» - только когда есть кому ответить кроме одного
         if not values:
             values = [t("group_to_all")]
         self._group_to_menu.configure(values=values)
@@ -4060,7 +4151,7 @@ class App(ctk.CTk):
                 self._append_chat("\n")
             self._append_chat(reply + "\n")
         self._end_turn()
-        queue = group_chat.after_hero(to, r["a"], r["b"], self.history, solo=r["solo"])
+        queue = group_chat.after_hero(to, r["active"], self.history)
         g = self._group
         g.update(running=True, auto=False, pause=False,
                  chain_left=group_chat.MANUAL_CHAIN, next=queue.pop(0),
@@ -4091,12 +4182,12 @@ class App(ctk.CTk):
         if self.generating or self._rebuilding or not self._group_check_ready():
             return
         r = self._group_roster()
-        if r["solo"]:                        # один персонаж заглушён: самому по себе говорить некому
-            muted_name = r["b"] if self._group_muted.get("character2") else r["a"]
+        if r["solo"]:                        # остальные заглушены: самому по себе говорить некому
             messagebox.showinfo(t("group_err_title"),
-                                t("group_err_muted_noauto", muted=muted_name, active=r["solo"]))
+                                t("group_err_muted_noauto", muted=", ".join(r["muted_names"]),
+                                  active=r["solo"]))
             return
-        speaker, skipped = group_chat.pick_start(r["a"], r["b"], r["hero"], self.history)
+        speaker, skipped = group_chat.pick_start(r["active"], r["hero"], self.history)
         if r["hero_muted"]:
             skipped = False                  # к герою не обращаются - и «промолчал» не говорим
         limit = group_chat.clamp_turns(self._group_turns_var.get()) if auto else 1
@@ -4132,20 +4223,18 @@ class App(ctk.CTk):
         think, _nudge = self._resolve_reasoning(inf.think)   # structured: просьбы рассуждать в промпте нет
         self._dyn_limit = inf.dyn_limit()
         digest_window = inf.digest_window or 0
-        is_a = group_chat.same(speaker, r["a"])
-        block = "character" if is_a else "character2"
-        if r["muted"][block]:
-            return False                      # заглушённый не говорит
+        block = next((b for b, name, _o in r["in_scene"] if group_chat.same(name, speaker)), None)
+        if block is None:
+            return False                      # заглушён или убран из сцены - не говорит
         # у каждого персонажа может быть своя модель - и свои рекомендованные
         # параметры / размышления этой модели
         model = self._model_for(block)
         inf = self._collect_inference_config(for_request=True, model=model, block=block)
         think, _nudge = self._resolve_reasoning(inf.think, model)
-        other = r["b"] if is_a else r["a"]
-        others = ([] if r["hero_muted"] else [r["hero"]]) + ([other] if other in r["active"] else [])
-        in_scene = [o for o, n in ((r["a_obj"], r["a"]), (r["b_obj"], r["b"]))
-                    if n in r["active"]]
-        # ОБЩИЙ system-промпт (одинаков для обоих говорящих -> кэш промпта Ollama),
+        others = ([] if r["hero_muted"] else [r["hero"]]) + [
+            n for n in r["active"] if not group_chat.same(n, speaker)]
+        in_scene = [o for _b, _n, o in r["in_scene"]]
+        # ОБЩИЙ system-промпт (одинаков для всех говорящих -> кэш промпта Ollama),
         # «чей ход» - в конце единственного user-сообщения
         system_prompt = build_group_system_prompt(
             in_scene, r["hero_obj"],
@@ -4158,7 +4247,9 @@ class App(ctk.CTk):
         if digest_window > 0:
             # память + живой хвост (с перекрытием - см. recent_start)
             sp = system_prompt + memory_block(self.chat_digest, lang)
-            recent = self.history[recent_start(self.digested_upto):]
+            # втроём круг длиннее - и хвост длиннее (4 реплики на персонажа)
+            recent = self.history[recent_start(
+                self.digested_upto, max(MEM_KEEP_RAW_ENTRIES, 4 * len(r["active"]))):]
         # длина реплики - случайная на каждый ход (короткая/средняя/развёрнутая),
         # см. group_chat.pick_length; смотрим по ВСЕЙ истории, не только по хвосту
         # средняя длина - ползунок на панели «Сцена» (все потолки от неё)
@@ -4186,9 +4277,8 @@ class App(ctk.CTk):
                 return False
         targets = self._dyn_targets(inf)
         self._dyn_queues = [q for _c, q in targets]    # куда `_fold_segment` кладёт сводки
-        # при мьюте персонажа говорить можно только с героем; при мьюте героя -
-        # только с другим персонажем («всем» = тому же одному)
-        allow_all = len(r["active"]) == 2 and not r["hero_muted"]
+        # собеседник остался один (мьют) - «всем» в списке адресатов не нужно
+        allow_all = len(others) >= 2
         group = {"speaker": speaker, "others": others, "lang": lang, "block": block,
                  "targets": targets, "length": length, "speech_cap": speech_cap,
                  "action_cap": group_chat.action_limit(avg), "allow_all": allow_all}
@@ -4198,6 +4288,7 @@ class App(ctk.CTk):
             f"num_predict {opts['num_predict']})", ""))
         av = self._photo_for(block) if inf.show_avatars else ""
         self.stop_event = threading.Event()
+        self._emo_blocks = self._emotion_blocks()
         self._set_generating(True)
         self.gen_status.configure(text=t("st_group_turn", name=speaker))
         threading.Thread(
@@ -4231,9 +4322,9 @@ class App(ctk.CTk):
         g["chain_left"] -= 1
         r = self._group_roster()
         kind, who = group_chat.after_char(info["speaker"], info.get("to", ""),
-                                          r["a"], r["b"], r["hero"], g["queue"],
-                                          solo=r["solo"], hero_muted=r["hero_muted"])
-        if kind == "stop":                    # второй заглушён: цепочка закончилась
+                                          r["active"], r["hero"], g["queue"],
+                                          self.history, hero_muted=r["hero_muted"])
+        if kind == "stop":                    # остальные заглушены: цепочка закончилась
             self._group_stop_chain(None)
             return
         if kind == "hero":
@@ -4241,6 +4332,11 @@ class App(ctk.CTk):
             return
         if g["queue"] and group_chat.same(g["queue"][0], who):
             g["queue"].pop(0)
+        else:
+            silent = group_chat.overlooked(who, info["speaker"], r["active"], self.history)
+            if silent:                         # третий давно молчит: он, потом адресат
+                g["queue"] = [who]
+                who = silent
         g["next"] = who
         delay = group_chat.clamp_reply_delay(self._group_delay_var.get())
         if delay <= 0 or g["pause"] or g["chain_left"] <= 0:
@@ -5144,6 +5240,12 @@ class App(ctk.CTk):
             t("log_response", model=model) + (t("stopped_suffix") if stopped else ""),
             full_reply if full_reply else t("empty_reply")))
 
+        # Эмоция реплики для эмотикона - до запросов памяти (они ждут его в
+        # _run_hidden): картинка должна смениться сразу после реплики.
+        emo_block = group["block"] if group is not None else "character"
+        if got_reply and not stopped and not had_error and emo_block in self._emo_blocks:
+            self._emotion_ask(model, base_options, keep_alive, emo_block)
+
         # Пересобрать память, ЕСЛИ перешли новый N-ходовой рубеж (не
         # каждый ход). Блокируем UI ещё чуть-чуть - это отдельный
         # короткий запрос к той же модели.
@@ -5224,6 +5326,9 @@ class App(ctk.CTk):
         пустой) либо None при сетевой ошибке. Из фонового потока. <think>
         гасится. `on_tick(nchars, thinking)` - пинги прогресса по мере
         стрима (для счётчика). `stop_event` - прервать по «Стоп»."""
+        emo = self._emo_thread             # эмоция реплики - первой, остальные за ней
+        if emo is not None and emo is not threading.current_thread() and emo.is_alive():
+            emo.join(15)
         think = False if self._think_off_ok(model) else None
         self.log_queue.put(self._fmt_log_entry(
             req_title,
@@ -5531,7 +5636,10 @@ class App(ctk.CTk):
                 elif isinstance(item, tuple) and item and item[0] == "__TURN__":
                     self._begin_turn(item[1])        # аватарка перед репликой персонажа
                     # и следующий эмотикон его владельца («Группа» - один из двух персонажей)
-                    self._emote_advance(item[2] if len(item) > 2 else "character")
+                    blk = item[2] if len(item) > 2 else "character"
+                    self._emote_advance(blk, step=blk not in self._emo_blocks)
+                elif isinstance(item, tuple) and item and item[0] == "__EMOTION__":
+                    self._emotion_done(*item[1:])
                 elif isinstance(item, tuple) and item and item[0] == "__REPLY_OK__":
                     if self.mode_value == "dialogue":
                         self._stage_tick(item[1], None)
