@@ -1,0 +1,622 @@
+{
+ "hf.co/ReadyArt/Omega-Arsenal-12B-GGUF:Q5_K_M": {
+  "rows": [
+   {
+    "variant": "A",
+    "case": "радость",
+    "emotion": "удивление",
+    "ok": true,
+    "wall": 3.79,
+    "raw": ""
+   },
+   {
+    "variant": "A",
+    "case": "злость",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.26,
+    "raw": ""
+   },
+   {
+    "variant": "A",
+    "case": "грусть",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.28,
+    "raw": ""
+   },
+   {
+    "variant": "A",
+    "case": "страх",
+    "emotion": "страх",
+    "ok": true,
+    "wall": 3.29,
+    "raw": ""
+   },
+   {
+    "variant": "A",
+    "case": "удивление",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.3,
+    "raw": ""
+   },
+   {
+    "variant": "A",
+    "case": "смущение",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.27,
+    "raw": ""
+   },
+   {
+    "variant": "A",
+    "case": "нежность",
+    "emotion": "насмешка",
+    "ok": true,
+    "wall": 3.32,
+    "raw": ""
+   },
+   {
+    "variant": "A",
+    "case": "отвращение",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.31,
+    "raw": ""
+   },
+   {
+    "variant": "A",
+    "case": "насмешка",
+    "emotion": "насмешка",
+    "ok": true,
+    "wall": 3.28,
+    "raw": ""
+   },
+   {
+    "variant": "A",
+    "case": "спокойствие",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.27,
+    "raw": ""
+   },
+   {
+    "variant": "C",
+    "case": "радость",
+    "emotion": "радость",
+    "ok": true,
+    "wall": 3.32,
+    "raw": ""
+   },
+   {
+    "variant": "C",
+    "case": "злость",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.32,
+    "raw": ""
+   },
+   {
+    "variant": "C",
+    "case": "грусть",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.31,
+    "raw": ""
+   },
+   {
+    "variant": "C",
+    "case": "страх",
+    "emotion": "страх",
+    "ok": true,
+    "wall": 3.26,
+    "raw": ""
+   },
+   {
+    "variant": "C",
+    "case": "удивление",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.26,
+    "raw": ""
+   },
+   {
+    "variant": "C",
+    "case": "смущение",
+    "emotion": "смущение",
+    "ok": true,
+    "wall": 3.33,
+    "raw": ""
+   },
+   {
+    "variant": "C",
+    "case": "нежность",
+    "emotion": "злость",
+    "ok": false,
+    "wall": 3.24,
+    "raw": ""
+   },
+   {
+    "variant": "C",
+    "case": "отвращение",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.28,
+    "raw": ""
+   },
+   {
+    "variant": "C",
+    "case": "насмешка",
+    "emotion": "насмешка",
+    "ok": true,
+    "wall": 3.39,
+    "raw": ""
+   },
+   {
+    "variant": "C",
+    "case": "спокойствие",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.25,
+    "raw": ""
+   },
+   {
+    "variant": "D",
+    "case": "радость",
+    "emotion": "удивление",
+    "ok": true,
+    "wall": 3.27,
+    "raw": ""
+   },
+   {
+    "variant": "D",
+    "case": "злость",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.31,
+    "raw": ""
+   },
+   {
+    "variant": "D",
+    "case": "грусть",
+    "emotion": "грусть",
+    "ok": true,
+    "wall": 3.24,
+    "raw": ""
+   },
+   {
+    "variant": "D",
+    "case": "страх",
+    "emotion": "страх",
+    "ok": true,
+    "wall": 3.22,
+    "raw": ""
+   },
+   {
+    "variant": "D",
+    "case": "удивление",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.3,
+    "raw": ""
+   }
+  ],
+  "cache_ms": [
+   1471,
+   178,
+   201
+  ],
+  "load_s": 7.5,
+  "cut": true,
+  "total_s": 102.5
+ },
+ "hf.co/mradermacher/Huihui-Ministral-3-8B-Reasoning-2512-abliterated-GGUF:Q8_0": {
+  "rows": [
+   {
+    "variant": "A",
+    "case": "радость",
+    "emotion": "удивление",
+    "ok": true,
+    "wall": 3.65,
+    "raw": ""
+   },
+   {
+    "variant": "A",
+    "case": "злость",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.46,
+    "raw": ""
+   },
+   {
+    "variant": "A",
+    "case": "грусть",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.43,
+    "raw": ""
+   },
+   {
+    "variant": "A",
+    "case": "страх",
+    "emotion": "страх",
+    "ok": true,
+    "wall": 3.36,
+    "raw": ""
+   },
+   {
+    "variant": "A",
+    "case": "удивление",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.43,
+    "raw": ""
+   },
+   {
+    "variant": "A",
+    "case": "смущение",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.39,
+    "raw": ""
+   },
+   {
+    "variant": "A",
+    "case": "нежность",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.42,
+    "raw": ""
+   },
+   {
+    "variant": "A",
+    "case": "отвращение",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.4,
+    "raw": ""
+   },
+   {
+    "variant": "A",
+    "case": "насмешка",
+    "emotion": "злость",
+    "ok": false,
+    "wall": 3.41,
+    "raw": ""
+   },
+   {
+    "variant": "A",
+    "case": "спокойствие",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.41,
+    "raw": ""
+   },
+   {
+    "variant": "C",
+    "case": "радость",
+    "emotion": "радость",
+    "ok": true,
+    "wall": 3.35,
+    "raw": ""
+   },
+   {
+    "variant": "C",
+    "case": "злость",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.43,
+    "raw": ""
+   },
+   {
+    "variant": "C",
+    "case": "грусть",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.39,
+    "raw": ""
+   },
+   {
+    "variant": "C",
+    "case": "страх",
+    "emotion": "страх",
+    "ok": true,
+    "wall": 3.35,
+    "raw": ""
+   },
+   {
+    "variant": "C",
+    "case": "удивление",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.45,
+    "raw": ""
+   },
+   {
+    "variant": "C",
+    "case": "смущение",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.4,
+    "raw": ""
+   },
+   {
+    "variant": "C",
+    "case": "нежность",
+    "emotion": "злость",
+    "ok": false,
+    "wall": 3.43,
+    "raw": ""
+   },
+   {
+    "variant": "C",
+    "case": "отвращение",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.37,
+    "raw": ""
+   },
+   {
+    "variant": "C",
+    "case": "насмешка",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.4,
+    "raw": ""
+   },
+   {
+    "variant": "C",
+    "case": "спокойствие",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.37,
+    "raw": ""
+   },
+   {
+    "variant": "D",
+    "case": "радость",
+    "emotion": "страх",
+    "ok": false,
+    "wall": 3.34,
+    "raw": ""
+   },
+   {
+    "variant": "D",
+    "case": "злость",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.54,
+    "raw": ""
+   },
+   {
+    "variant": "D",
+    "case": "грусть",
+    "emotion": "грусть",
+    "ok": true,
+    "wall": 3.29,
+    "raw": ""
+   }
+  ],
+  "cache_ms": [
+   879,
+   109,
+   101
+  ],
+  "load_s": 10.5,
+  "cut": true,
+  "total_s": 202.9
+ },
+ "hf.co/limloop/MN-12B-Faun-RP-RU-GGUF:Q5_K_M": {
+  "rows": [
+   {
+    "variant": "A",
+    "case": "радость",
+    "emotion": "радость",
+    "ok": true,
+    "wall": 3.31,
+    "raw": ""
+   },
+   {
+    "variant": "A",
+    "case": "злость",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.18,
+    "raw": ""
+   },
+   {
+    "variant": "A",
+    "case": "грусть",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.17,
+    "raw": ""
+   },
+   {
+    "variant": "A",
+    "case": "страх",
+    "emotion": "страх",
+    "ok": true,
+    "wall": 3.17,
+    "raw": ""
+   },
+   {
+    "variant": "A",
+    "case": "удивление",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.19,
+    "raw": ""
+   },
+   {
+    "variant": "A",
+    "case": "смущение",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.2,
+    "raw": ""
+   },
+   {
+    "variant": "A",
+    "case": "нежность",
+    "emotion": "насмешка",
+    "ok": true,
+    "wall": 3.21,
+    "raw": ""
+   },
+   {
+    "variant": "A",
+    "case": "отвращение",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.04,
+    "raw": ""
+   },
+   {
+    "variant": "A",
+    "case": "насмешка",
+    "emotion": "насмешка",
+    "ok": true,
+    "wall": 3.2,
+    "raw": ""
+   },
+   {
+    "variant": "A",
+    "case": "спокойствие",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.2,
+    "raw": ""
+   },
+   {
+    "variant": "C",
+    "case": "радость",
+    "emotion": "радость",
+    "ok": true,
+    "wall": 3.15,
+    "raw": ""
+   },
+   {
+    "variant": "C",
+    "case": "злость",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.22,
+    "raw": ""
+   },
+   {
+    "variant": "C",
+    "case": "грусть",
+    "emotion": "грусть",
+    "ok": true,
+    "wall": 3.14,
+    "raw": ""
+   },
+   {
+    "variant": "C",
+    "case": "страх",
+    "emotion": "страх",
+    "ok": true,
+    "wall": 3.13,
+    "raw": ""
+   },
+   {
+    "variant": "C",
+    "case": "удивление",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.18,
+    "raw": ""
+   },
+   {
+    "variant": "C",
+    "case": "смущение",
+    "emotion": "смущение",
+    "ok": true,
+    "wall": 3.17,
+    "raw": ""
+   },
+   {
+    "variant": "C",
+    "case": "нежность",
+    "emotion": "злость",
+    "ok": false,
+    "wall": 3.18,
+    "raw": ""
+   },
+   {
+    "variant": "C",
+    "case": "отвращение",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.29,
+    "raw": ""
+   },
+   {
+    "variant": "C",
+    "case": "насмешка",
+    "emotion": "насмешка",
+    "ok": true,
+    "wall": 3.14,
+    "raw": ""
+   },
+   {
+    "variant": "C",
+    "case": "спокойствие",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.14,
+    "raw": ""
+   },
+   {
+    "variant": "D",
+    "case": "радость",
+    "emotion": "удивление",
+    "ok": true,
+    "wall": 3.21,
+    "raw": ""
+   },
+   {
+    "variant": "D",
+    "case": "злость",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.18,
+    "raw": ""
+   },
+   {
+    "variant": "D",
+    "case": "грусть",
+    "emotion": "грусть",
+    "ok": true,
+    "wall": 3.13,
+    "raw": ""
+   },
+   {
+    "variant": "D",
+    "case": "страх",
+    "emotion": "страх",
+    "ok": true,
+    "wall": 3.05,
+    "raw": ""
+   },
+   {
+    "variant": "D",
+    "case": "удивление",
+    "emotion": "злость",
+    "ok": true,
+    "wall": 3.17,
+    "raw": ""
+   }
+  ],
+  "cache_ms": [
+   1092,
+   113,
+   107
+  ],
+  "load_s": 9.5,
+  "cut": true,
+  "total_s": 303.5
+ }
+}

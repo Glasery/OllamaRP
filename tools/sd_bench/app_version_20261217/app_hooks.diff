@@ -1,0 +1,393 @@
+diff --git a/gui.py b/gui.py
+index c9115cb..6a8ae42 100644
+--- a/gui.py
++++ b/gui.py
+@@ -57,6 +57,7 @@ import i18n
+ import model_params
+ import overlay
+ import photos
++from sd_ui import SDTabMixin
+ from i18n import t
+ import help_texts
+ from blocks import BLOCK_SPECS, BLOCK_ORDER
+@@ -223,7 +224,7 @@ def STORY_SIZE_CHOICES():
+     return i18n.story_size_choices(NONE_CHOICE)
+ 
+ 
+-class App(ctk.CTk):
++class App(SDTabMixin, ctk.CTk):
+     def __init__(self):
+         super().__init__()
+         self.title("Ollama RP")
+@@ -2028,10 +2029,13 @@ class App(ctk.CTk):
+         self._right_tabs.add(self._tab_logs)
+         self._right_tabs.add(self._tab_memory)
+         self._right_tabs.add(self._tab_photo)
++        self._tab_sd = t("tab_sd")
++        self._right_tabs.add(self._tab_sd)
+         self._right_tab = self._right_tabs._segmented_button   # для configure(values=)
+         self._build_logs_tab(self._right_tabs.tab(self._tab_logs))
+         self._build_memory_tab(self._right_tabs.tab(self._tab_memory))
+         self._build_photo_tab(self._right_tabs.tab(self._tab_photo), "character")
++        self._build_sd_tab(self._right_tabs.tab(self._tab_sd))
+ 
+         # «свернуть» - оверлеем в правом верхнем углу колонки, зеркально
+         # левой кнопке; place() не занимает ячейку сетки.
+@@ -2522,7 +2526,7 @@ class App(ctk.CTk):
+         dlg = self._dlg_like()
+         on = self._gallery_on()
+         lvals = [self._tab_scene, self._tab_settings] + ([self._tab_photo] if dlg else [])
+-        rvals = [self._tab_logs] + ([self._tab_memory, self._tab_photo] if dlg else [])
++        rvals = [self._tab_logs] + ([self._tab_memory, self._tab_photo, self._tab_sd] if dlg else [])
+         # выбранная вкладка исчезла/неактивна -> на первую
+         if self._left_tabs.get() not in lvals or (
+                 self._left_tabs.get() == self._tab_photo and not on):
+@@ -5537,6 +5541,7 @@ class App(ctk.CTk):
+                 elif isinstance(item, tuple) and item and item[0] == "__REPLY_OK__":
+                     if self.mode_value == "dialogue":
+                         self._stage_tick(item[1], None)
++                    self._sd_on_reply()
+                 elif isinstance(item, tuple) and item and item[0] == "__STAGE_JUDGE__":
+                     self._stage_judge_done(item[1], item[2])
+                 elif isinstance(item, tuple) and item and item[0] == "__GROUP_TURN__":
+@@ -5544,6 +5549,8 @@ class App(ctk.CTk):
+                     self._append_chat("\n")
+                     self._end_turn()
+                     self._group_after_turn(item[1])
++                    if (item[1] or {}).get("ok"):
++                        self._sd_on_reply()
+                 elif isinstance(item, tuple) and item and item[0] == "__RETRY_THINK__":
+                     _, i, n, secs, no_think = item
+                     self.gen_status.configure(
+diff --git a/i18n.py b/i18n.py
+index 71634ae..56eeb43 100644
+--- a/i18n.py
++++ b/i18n.py
+@@ -644,6 +644,14 @@ _UI = {
+ 
+     # вкладки «Фото» в боковых панелях (только диалог)
+     "tab_photo": {"ru": "Фото", "en": "Photo"},
++    "tab_sd": {"ru": "SD", "en": "SD"},
++    "char_sd_explicit": {"ru": "Взрослый персонаж: откровенные картинки во вкладке SD",
++                         "en": "Adult character: explicit pictures in the SD tab"},
++    "char_sd_explicit_hint": {
++        "ru": "Только для персонажей, придуманных взрослыми. Рисуется только этот персонаж, один "
++              "(без партнёра). Если в моменте его принуждают - картинка не рисуется.",
++        "en": "Only for characters created as adults. Only this character is drawn, alone "
++              "(no partner). If the moment is forced, no picture is drawn."},
+     "gallery_del_btn": {"ru": "✕", "en": "✕"},
+     "gallery_del_all_btn": {"ru": "✕ все", "en": "✕ all"},
+     "gallery_del_title": {"ru": "Галерея", "en": "Gallery"},
+@@ -651,6 +659,83 @@ _UI = {
+                       "en": "Delete photo {i} of {n} from the gallery?\nThe file is deleted and can't be restored."},
+     "gallery_del_all_q": {"ru": "Удалить все фото ({n}) из галереи «{name}»?\nФайлы будут удалены, вернуть их нельзя.",
+                           "en": "Delete all {n} photos from the gallery of \"{name}\"?\nThe files are deleted and can't be restored."},
++    "sd_draw_btn": {"ru": "Нарисовать сцену", "en": "Draw the scene"},
++    "sd_stop_btn": {"ru": "Стоп", "en": "Stop"},
++    "sd_to_gallery_btn": {"ru": "В галерею", "en": "To gallery"},
++    "sd_status_idle": {"ru": "Stable Diffusion: нажмите «Нарисовать сцену» или включите авто.",
++                       "en": "Stable Diffusion: press \"Draw the scene\" or turn on auto."},
++    "sd_preview_empty": {"ru": "Картинка появится здесь", "en": "The picture appears here"},
++    "sd_sec_auto": {"ru": "Автоматически", "en": "Automatic"},
++    "sd_auto": {"ru": "Рисовать каждые", "en": "Draw every"},
++    "sd_auto_replies": {"ru": "ответов", "en": "replies"},
++    "sd_auto_gallery": {"ru": "Сразу добавлять в галерею персонажа", "en": "Add to the character's gallery"},
++    "sd_sec_tags": {"ru": "Теги", "en": "Tags"},
++    "sd_always_pos": {"ru": "Всегда добавлять (через запятую):", "en": "Always add (comma-separated):"},
++    "sd_always_neg": {"ru": "Никогда не добавлять (в негатив, через запятую):",
++                      "en": "Never add (to negative, comma-separated):"},
++    "sd_loras": {"ru": "LoRA (как в AUTOMATIC1111: <lora:имя:вес>):",
++                 "en": "LoRA (as in AUTOMATIC1111: <lora:name:weight>):"},
++    "sd_sec_sd": {"ru": "Stable Diffusion", "en": "Stable Diffusion"},
++    "sd_url": {"ru": "Адрес AUTOMATIC1111 (запуск с --api):", "en": "AUTOMATIC1111 address (run with --api):"},
++    "sd_check_btn": {"ru": "Проверить", "en": "Check"},
++    "sd_server_ok": {"ru": "✔ API доступен, чекпоинтов: {n}", "en": "✔ API is up, checkpoints: {n}"},
++    "sd_checkpoint": {"ru": "Чекпоинт", "en": "Checkpoint"},
++    "sd_sampler": {"ru": "Сэмплер", "en": "Sampler"},
++    "sd_size": {"ru": "Размер", "en": "Size"},
++    "sd_steps": {"ru": "Шаги", "en": "Steps"},
++    "sd_cfg": {"ru": "CFG", "en": "CFG"},
++    "sd_seed": {"ru": "Seed (-1 случайный)", "en": "Seed (-1 random)"},
++    "sd_clip": {"ru": "Clip skip", "en": "Clip skip"},
++    "sd_sec_form": {"ru": "Описание сцены (модель Ollama)", "en": "Scene description (Ollama model)"},
++    "sd_form_model": {"ru": "Модель", "en": "Model"},
++    "sd_model_chat": {"ru": "Как в чате", "en": "As in chat"},
++    "sd_lines": {"ru": "Реплик в снимке", "en": "Lines in snapshot"},
++    "sd_hero_in_frame": {"ru": "Рисовать героя в кадре", "en": "Draw the hero in the frame"},
++    "sd_unload_ollama": {"ru": "Выгружать модель Ollama перед рисованием",
++                         "en": "Unload the Ollama model before drawing"},
++    "sd_free_vram": {"ru": "Освобождать видеопамять SD после рисования",
++                     "en": "Free SD video memory after drawing"},
++    "sd_hint": {"ru": "Обычно рисуются неоткровенные картинки: интимный момент пропускается, теги "
++                      "раздевания убираются (и из «Всегда добавлять»). Откровенные - только для "
++                      "персонажа с галочкой «Взрослый персонаж» в карточке, только он один. Все "
++                      "картинки сохраняются в папку sd_images рядом с данными приложения.",
++                "en": "Normally pictures are non-explicit: an intimate moment is skipped, undressing "
++                      "tags are removed (also from \"Always add\"). Explicit ones - only for a "
++                      "character with \"Adult character\" in the card, drawn alone. All pictures are "
++                      "saved to the sd_images folder next to the app data."},
++    "sd_no_lines": {"ru": "В чате пока нет реплик - рисовать нечего.", "en": "No chat lines yet - nothing to draw."},
++    "sd_no_model": {"ru": "Не выбрана модель Ollama.", "en": "No Ollama model selected."},
++    "sd_st_form": {"ru": "Модель {model} описывает сцену…", "en": "{model} is describing the scene…"},
++    "sd_st_draw": {"ru": "Рисую…", "en": "Drawing…"},
++    "sd_st_drawing": {"ru": "Рисую… {p}% (прошло {el} с)", "en": "Drawing… {p}% ({el} s)"},
++    "sd_st_eta": {"ru": ", осталось ~{eta} с", "en": ", ~{eta} s left"},
++    "sd_st_done": {"ru": "Готово: описание {tf} с, рисование {td} с.", "en": "Done: description {tf} s, drawing {td} s."},
++    "sd_st_refused": {"ru": "В последних репликах {name} отказывает - откровенная картинка не "
++                            "рисуется, пока эти реплики не уйдут из снимка.",
++                      "en": "{name} refused in the last lines - no explicit picture while those "
++                            "lines are in the snapshot."},
++    "sd_st_forced": {"ru": "Момент вынужденный - картинка не рисуется.",
++                     "en": "The moment is forced - no picture."},
++    "sd_explicit_blocked": {"ru": "Откровенный режим выключен: в карточке персонажа есть признаки "
++                                  "несовершеннолетия.",
++                            "en": "Explicit mode is off: the character card has signs of a minor."},
++    "sd_st_intimate": {"ru": "Момент интимный - картинка не рисуется.", "en": "The moment is intimate - no picture."},
++    "sd_st_stopping": {"ru": "Останавливаю…", "en": "Stopping…"},
++    "sd_st_stopped": {"ru": "Остановлено.", "en": "Stopped."},
++    "sd_err_no_answer": {"ru": "Stable Diffusion не отвечает: запустите AUTOMATIC1111 с --api и проверьте адрес.",
++                         "en": "Stable Diffusion doesn't answer: start AUTOMATIC1111 with --api and check the address."},
++    "sd_err_no_api": {"ru": "AUTOMATIC1111 запущен без API: добавьте --api в аргументы запуска.",
++                      "en": "AUTOMATIC1111 runs without the API: add --api to its launch arguments."},
++    "sd_err_no_image": {"ru": "Stable Diffusion не вернул картинку.", "en": "Stable Diffusion returned no picture."},
++    "sd_err_form_empty": {"ru": "Модель не описала сцену (пустой ответ).", "en": "The model returned no description."},
++    "sd_err_form_json": {"ru": "Модель ответила не по форме (не JSON).", "en": "The model's answer is not JSON."},
++    "sd_err_lora": {"ru": "AUTOMATIC1111 не знает LoRA: {names}", "en": "AUTOMATIC1111 doesn't know LoRA: {names}"},
++    "sd_err_save": {"ru": "Настройки SD не сохранились: {err}", "en": "SD settings not saved: {err}"},
++    "sd_gallery_added": {"ru": "Добавлено в галерею «{name}».", "en": "Added to the gallery of \"{name}\"."},
++    "sd_gallery_no_owner": {"ru": "Нет персонажа - некуда добавить.", "en": "No character to add it to."},
++    "sd_gallery_err": {"ru": "Не добавилось в галерею: {err}", "en": "Not added to the gallery: {err}"},
++    "log_sd_form_req": {"ru": "SD: ЗАПРОС ОПИСАНИЯ СЦЕНЫ", "en": "SD: SCENE DESCRIPTION REQUEST"},
++    "log_sd_form_resp": {"ru": "SD: ОПИСАНИЕ СЦЕНЫ", "en": "SD: SCENE DESCRIPTION"},
+     "photo_panel_none": {
+         "ru": "Не выбран пресет блока «{title}».",
+         "en": "No preset is selected for “{title}”."},
+diff --git a/models.py b/models.py
+index 9c4c9fc..5b7a0ae 100644
+--- a/models.py
++++ b/models.py
+@@ -73,6 +73,8 @@ class Character:
+                                   # (temperature, top_p, ...; см. model_params.SAMPLING_KEYS):
+                                   # поверх рекомендованных для модели / Settings, только
+                                   # заданные ключи; там же, где работает model
++    sd_explicit: bool = False    # вкладка SD: персонаж ВЗРОСЛЫЙ, откровенные картинки (только
++                                  # соло, без принуждения) разрешены; см. sd_rules.explicit_allowed
+ 
+     def to_dict(self) -> dict:
+         return asdict(self)
+@@ -89,6 +91,7 @@ class Character:
+         kwargs["dyn_memory"] = _s(d.get("dyn_memory")) if isinstance(d.get("dyn_memory"), str) else ""
+         kwargs["model"] = _s(d.get("model")).strip()
+         kwargs["params"] = clean_params(d.get("params"))
++        kwargs["sd_explicit"] = d.get("sd_explicit") is True
+         kwargs["gallery"] = _str_list(d.get("gallery"))
+         kwargs["emotes"] = _str_list(d.get("emotes"))
+         # typical_phrases заменило неиспользовавшееся first_message; старые
+diff --git a/preset_ui.py b/preset_ui.py
+index bf65ea6..63be6f2 100644
+--- a/preset_ui.py
++++ b/preset_ui.py
+@@ -275,8 +275,16 @@ class PresetEditDialog(_ModalToplevel):
+             self._widgets[attr] = (widget, wtype)
+ 
+         self._model_menu = None
++        self._sd_explicit_var = None
+         if self.spec.get("model_select"):
+             self._build_model_select(frame, obj)
++            self._sd_explicit_var = tk.BooleanVar(value=bool(getattr(obj, "sd_explicit", False)))
++            ctk.CTkCheckBox(frame, text=t("char_sd_explicit"), variable=self._sd_explicit_var,
++                            checkbox_width=18, checkbox_height=18).pack(
++                anchor="w", pady=(PAD_SEC, PAD_TIGHT))
++            ctk.CTkLabel(frame, text=t("char_sd_explicit_hint"), anchor="w", justify="left",
++                         wraplength=470, text_color="gray",
++                         font=ctk.CTkFont(size=11)).pack(fill="x")
+ 
+         if self.spec.get("dynamic_memory"):
+             self._build_dynamic_memory(frame, obj)
+@@ -312,6 +320,8 @@ class PresetEditDialog(_ModalToplevel):
+             if params is None:
+                 return
+             values["params"] = params
++        if self._sd_explicit_var is not None:
++            values["sd_explicit"] = bool(self._sd_explicit_var.get())
+         if self._stg_on is not None:
+             values.update(self._stages_to_save())
+         if self.spec.get("photo") and self._store is not None:
+diff --git a/storage.py b/storage.py
+index 825f9bc..50befd0 100644
+--- a/storage.py
++++ b/storage.py
+@@ -66,6 +66,8 @@ class PresetStore:
+         self.system_configs_file = self.data_dir / "system_configs.json"
+         self.settings_file = self.data_dir / "settings.json"
+         self.photos_dir = self.data_dir / "photos"      # создаётся при первом фото
++        self.sd_settings_file = self.data_dir / "sd_settings.json"   # вкладка SD
++        self.sd_images_dir = self.data_dir / "sd_images"             # все нарисованные сцены
+ 
+     @staticmethod
+     def _quarantine(path: Path) -> None:
+@@ -230,3 +232,29 @@ class PresetStore:
+ 
+     def save_settings(self, cfg: InferenceConfig) -> None:
+         self._write_json(self.settings_file, cfg.to_dict())
++
++    # --- Stable Diffusion (вкладка SD): отдельный файл, свой формат ---
++    def load_sd_settings(self) -> dict:
++        import sd_scene
++        data = self._read_json(self.sd_settings_file)
++        if data is not None and not isinstance(data, dict):
++            self._quarantine(self.sd_settings_file)
++            data = None
++        return sd_scene.normalize(data or {})
++
++    def save_sd_settings(self, d: dict) -> None:
++        import sd_scene
++        self._write_json(self.sd_settings_file, sd_scene.normalize(d))
++
++    def save_sd_image(self, png: bytes, meta: dict) -> Path:
++        """Нарисованная сцена -> sd_images/<время>.png (+ .json с промптом)."""
++        self.sd_images_dir.mkdir(parents=True, exist_ok=True)
++        stem = time.strftime("%Y%m%d-%H%M%S")
++        path = self.sd_images_dir / f"{stem}.png"
++        i = 1
++        while path.exists():
++            path = self.sd_images_dir / f"{stem}-{i}.png"
++            i += 1
++        path.write_bytes(png)
++        self._write_json(path.with_suffix(".json"), meta)
++        return path
+diff --git a/test_logic.py b/test_logic.py
+index 77b2570..1699e63 100644
+--- a/test_logic.py
++++ b/test_logic.py
+@@ -2968,6 +2968,130 @@ def test_scenario_stages_modes():
+     assert ss.decide(off, s0, 99) == "none"
+ 
+ 
++def test_sd_scene_prompt_and_settings():
++    """SD: настройки нормализуются; промпт - одетые персонажи, без откровенных
++    и «детских» тегов (в т.ч. из «всегда добавлять»), «никогда» - в негатив,
++    LoRA целиком, герой не в кадре."""
++    import sd_scene
++    s = sd_scene.normalize({"steps": "999", "cfg": "abc", "size": "bad", "auto_every": 0,
++                            "url": "http://x:1/", "auto": "yes"})
++    assert s["steps"] == 150 and s["cfg"] == sd_scene.DEFAULTS["cfg"]
++    assert s["size"] == "832x1216" and s["auto_every"] == 1 and s["url"] == "http://x:1"
++    assert s["auto"] is False                       # не bool -> дефолт
++    w, h = (int(x) for x in sd_scene.DEFAULTS["size"].split("x"))
++    assert h > w                                    # по умолчанию вертикальный кадр
++    form = {"moment": "m", "intimate": False, "shot": "upper body", "location": "bar",
++            "characters": [
++                {"name": "Ярна", "gender": "girl", "appearance": "anthro, fox girl, loli",
++                 "outfit": "", "expression": "smile, lustful", "pose": "sitting",
++                 "action": "shirt off, holding glass"},
++                {"name": "Алексей", "gender": "boy", "appearance": "human", "outfit": "coat",
++                 "expression": "", "pose": "", "action": ""}]}
++    s = sd_scene.normalize({"always_pos": "furry female, nude, teen", "always_neg": "human, sitting",
++                            "loras": "<lora:Huffs_Style:0.5> мусор <lora:haiz_ai:0.4>"})
++    s["_hero"] = "Алексей"
++    prompt, neg = sd_scene.build_prompt(form, s)
++    tags = [x.strip() for x in prompt.split(",")]
++    assert "clothed" in tags and "casual clothes" in tags        # одежда есть всегда
++    for bad in ("loli", "lustful", "shirt off", "nude", "teen", "human", "sitting"):
++        assert bad not in tags, bad
++    assert "furry female" in tags and "holding glass" in tags and "fox girl" in tags
++    assert "1girl" in tags and "1boy" not in tags and "solo" in tags   # героя нет в кадре
++    assert prompt.endswith("<lora:Huffs_Style:0.5> <lora:haiz_ai:0.4>")
++    for need in ("nsfw", "child", "loli", "human", "sitting"):
++        assert need in neg, need
++    snap = sd_scene.snapshot(
++        [{"role": "user", "content": "Привет"}, {"role": "assistant", "content": "*кивает* Привет."},
++         {"role": "user", "content": "x", "images": ["b64"]}],
++        2, "Алексей", ["Ярна"], {"Ярна": "рыжая лиса"}, "бар")
++    assert snap["lines"] == [("Ярна", "*кивает* Привет."), ("Алексей", "x")]
++    txt = sd_scene.snapshot_text(snap)
++    assert "Ярна: рыжая лиса" in txt and "PLACE: бар" in txt
++    assert sd_scene.parse_form('мусор {"intimate": true} хвост')["intimate"] is True
++
++
++def test_sd_scene_explicit_solo():
++    """SD, откровенный режим: только с галочкой «Взрослый» и без признаков
++    несовершеннолетия в карточке; в кадре один персонаж, теги партнёра и
++    «детские» убираются, в негативе - второй участник."""
++    import sd_rules
++    import sd_scene
++    from models import Character
++    ok = Character(name="Ярна", appearance="рыжая лиса, 34 года", sd_explicit=True)
++    assert sd_rules.explicit_allowed(ok) and sd_rules.mode_for(ok) == sd_rules.Mode("Ярна")
++    no_flag = Character(name="Ярна", appearance="лиса")
++    assert not sd_rules.explicit_allowed(no_flag) and sd_rules.mode_for(no_flag) == sd_rules.SAFE
++    for bad in ("ей 13 лет", "подросток", "school uniform, teen", "15-летняя лиса"):
++        young = Character(name="Х", appearance=bad, sd_explicit=True)
++        assert not sd_rules.explicit_allowed(young) and sd_rules.card_blocked(young), bad
++    assert Character.from_dict({"sd_explicit": True}).sd_explicit is True
++    assert Character.from_dict({"sd_explicit": "yes"}).sd_explicit is False
++    form = {"rating": "questionable", "intimate": True, "forced": False, "shot": "cowboy shot",
++            "characters": [{"name": "Ярна", "gender": "girl", "appearance": "anthro, fox girl, loli",
++                            "outfit": "open shirt", "expression": "blush",
++                            "pose": "lying on bed", "action": "kissing man, hug, sex, looking at viewer"}],
++            "location": "bedroom"}
++    s = sd_scene.normalize({"always_pos": "furry female, teen", "always_neg": "human",
++                            "loras": "<lora:Huffs:0.5>"})
++    solo = sd_rules.Mode("Ярна")
++    prompt, neg = sd_scene.build_prompt(form, s, solo)
++    tags = [x.strip() for x in prompt.split(",")]
++    assert "nsfw" in tags and "1girl" in tags and "solo" in tags and "open shirt" in tags
++    for bad in ("loli", "teen", "kissing man", "hug", "sex"):
++        assert bad not in tags, bad
++    assert "looking at viewer" in tags and prompt.endswith("<lora:Huffs:0.5>")
++    for need in ("1boy", "duo", "child", "loli", "human"):
++        assert need in neg, need
++    sch = sd_scene.form_schema(["Ярна", "Алексей"], solo)
++    assert "forced" in sch["required"] and sch["properties"]["characters"]["maxItems"] == 1
++    assert sch["properties"]["characters"]["items"]["properties"]["name"]["enum"] == ["Ярна"]
++    assert "forced" not in sd_scene.form_schema(["Ярна"])["required"]
++    m = sd_scene.form_messages({"names": ["Ярна"], "hero": "", "cards": {}, "place": "",
++                                "lines": [("Ярна", "привет")]}, solo)
++    assert "ONLY ONE" in m[0]["content"] and "Ярна" in m[0]["content"]
++
++
++def test_sd_scene_refusal_window():
++    """SD: отказ персонажа в последних репликах снимка запрещает откровенную
++    картинку (даже если потом было «согласие»); согласие в той же реплике
++    отменяет отказ; игровой отказ героя не в счёт."""
++    import sd_rules
++    refused_recently = sd_rules.refused_recently
++
++    def snap(lines):
++        return {"lines": lines}
++    assert refused_recently(snap([("Ярна", "*отталкивает его* Перестань!")]), "Ярна")
++    assert refused_recently(snap([("Ярна", "Не. Смей. Прикасаться."),
++                                           ("Алексей", "*целует*"),
++                                           ("Ярна", "*отвечает на поцелуй* Хочу тебя.")]), "Ярна")
++    assert not refused_recently(
++        snap([("Ярна", "Не надо мне лестниц - бери меня здесь!")]), "Ярна")
++    assert not refused_recently(snap([("Алексей", "Перестань!"),
++                                               ("Ярна", "*улыбается* Иди ко мне.")]), "Ярна")
++    assert not refused_recently(snap([("Ярна", "*дрожит от предвкушения* Да... ещё")]), "Ярна")
++
++
++def test_sd_rules_decisions():
++    """SD: решения до и после анкеты. Обычный режим - интимное не рисуется;
++    соло - не рисуется вынужденное и после отказа в снимке."""
++    import sd_rules
++    safe, solo = sd_rules.SAFE, sd_rules.Mode("Ярна")
++    calm, hot = {"intimate": False}, {"intimate": True, "forced": False}
++    forced = {"intimate": True, "forced": True}
++    assert sd_rules.after_form(safe, calm) is None
++    assert sd_rules.after_form(safe, hot) == "sd_st_intimate"
++    assert sd_rules.after_form(solo, hot) is None
++    assert sd_rules.after_form(solo, forced) == "sd_st_forced"
++    no = {"lines": [("Ярна", "*отталкивает его* Отпусти!")]}
++    assert sd_rules.before_form(solo, no) == "sd_st_refused"
++    assert sd_rules.before_form(safe, no) is None
++    assert sd_rules.tag_allowed("open shirt", solo) and not sd_rules.tag_allowed("open shirt", safe)
++    assert not sd_rules.tag_allowed("hug", solo) and sd_rules.tag_allowed("hug", safe)
++    assert not sd_rules.tag_allowed("teen", solo) and not sd_rules.tag_allowed("teen", safe)
++    assert sd_rules.rating({"rating": "questionable"}, solo) == "nsfw"
++    assert sd_rules.rating({"rating": "explicit"}, safe) == "general"
++
++
+ def run_all() -> int:
+     # По порядку определения в файле, а не по алфавиту.
+     tests = sorted(

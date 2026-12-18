@@ -1,0 +1,16 @@
+{
+ "_comment": "Постоянная внешность для картинок: теги Illustrious (англ.). sex: female/male - для счёта 1girl/1boy. card - описание для модели, если снимок из вставленного текста. Модель анкеты внешность не пишет - она берётся отсюда. outfit - одежда по умолчанию (персонажи всегда одеты). hero: true - герой; по умолчанию не рисуется (кадр его глазами).",
+ "Ярна": {
+  "sex": "female",
+  "tags": "furry female, anthro, fox girl, mature female, adult, orange fur, white chest fur, black fur on forearms, fox ears, amber eyes, dark claws, fox tail, fluffy tail, white-tipped tail, swallow tattoo on wrist",
+  "card": "Взрослая лисица-дейрес около тридцати лет: рыжий мех, белая грудка, чёрный мех на руках, янтарные глаза, пушистый хвост с белым кончиком.",
+  "outfit": "flannel shirt, rolled up sleeves, buttoned shirt, worn pants"
+ },
+ "Алексей": {
+  "sex": "male",
+  "tags": "human, adult male, mature male, broad shoulders, short dark hair, stubble, weathered face",
+  "card": "Мужчина-человек 35 лет, штурман: крепкий, обветренное лицо, щетина, тёмный бушлат.",
+  "outfit": "navy peacoat, sweater, pants",
+  "hero": true
+ }
+}
