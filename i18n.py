@@ -70,6 +70,8 @@ _UI = {
                   "en": "memory building {s} s per 40 turns"},
     "mc_ram": {"ru": "в работе занимает {gb} ГБ",
                "en": "uses {gb} GB when running"},
+    "mc_untested": {"ru": "Ещё не проверена, скорость не измерена · в работе займёт примерно {gb} ГБ (расчёт)",
+                    "en": "Not tested yet, speed not measured · will use about {gb} GB when running (estimate)"},
     "mc_download": {"ru": "Скачать",
                     "en": "Download"},
     "mc_stop": {"ru": "Остановить",

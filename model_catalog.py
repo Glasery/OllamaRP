@@ -17,6 +17,7 @@ from pathlib import Path
 GROUPS = ("best", "ok", "bad")          # порядок разделов в окне
 
 # tag       - имя для Ollama (POST /api/pull);
+# reply_s None - сборка на стенде не проверена, ram_gb тогда расчётный (файл + ~1,4 ГБ);
 # size_gb   - сколько скачивать; ram_gb - сколько занимает в работе
 #             (видеопамять + ОЗУ, None - не измерено);
 # reply_s   - обычный ответ; tps - токенов/с; memory_s - сборка памяти за 40 ходов.
@@ -48,6 +49,15 @@ MODELS = [
                     "однообразнее.",
               "en": "Noticeably faster than Q6 and builds memory almost twice as fast, but the "
                     "replies are more repetitive."}},
+    {"tag": "hf.co/mradermacher/Omega-Arsenal-26B-A4B-Final-i1-GGUF:IQ4_XS",
+     "name": "Omega-Arsenal 26B · IQ4_XS", "group": "ok",
+     "size_gb": 13.9, "ram_gb": 15.3, "reply_s": None, "tps": None, "memory_s": None,
+     "desc": {"ru": "Сжатая версия 26B для компьютеров с 16 ГБ ОЗУ и видеокартой на 8 ГБ. Помещается "
+                    "впритык: закройте браузер и другие программы. Если тормозит, возьмите "
+                    "Omega-Arsenal 12B · Q4.",
+              "en": "A compressed 26B for computers with 16 GB of RAM and an 8 GB video card. It is a "
+                    "tight fit: close the browser and other programs. If it is slow, take "
+                    "Omega-Arsenal 12B · Q4."}},
     {"tag": "hf.co/ReadyArt/Omega-Arsenal-12B-GGUF:Q5_K_M",
      "name": "Omega-Arsenal 12B · Q5", "group": "ok",
      "size_gb": 8.6, "ram_gb": 10.1, "reply_s": 16, "tps": 21, "memory_s": 115,

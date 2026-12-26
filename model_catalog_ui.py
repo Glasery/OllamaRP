@@ -92,6 +92,8 @@ def fmt_gb(value) -> str:
 
 def timing_text(m) -> str:
     """«Ответ ≈14 с · 24 токена/с · …» - только то, что измерено."""
+    if not m["reply_s"]:
+        return t("mc_untested", gb=round(m["ram_gb"]))
     parts = [t("mc_reply", s=m["reply_s"]), t("mc_tps", n=m["tps"])]
     if m.get("memory_s"):
         parts.append(t("mc_memory", s=m["memory_s"]))

@@ -108,6 +108,24 @@
    "think_lock": true,
    "think_note": "как у Arsenal 12B (тоже Gemma 4)"
   },
+  "hf.co/mradermacher/Omega-Arsenal-26B-A4B-Final-i1-GGUF:IQ4_XS": {
+   "name": "Omega-Arsenal-26B-A4B IQ4_XS (без размышлений)",
+   "key": "arsenal_26b_iq4xs",
+   "verified": false,
+   "source": "параметры Q6_K той же модели (набор presence); своего прогона на стенде ещё нет",
+   "params": {
+    "temperature": 0.8,
+    "top_p": 0.92,
+    "top_k": 40,
+    "min_p": 0.08,
+    "repeat_penalty": 1.03,
+    "repeat_last_n": 512,
+    "presence_penalty": 0.3
+   },
+   "think": false,
+   "think_lock": true,
+   "think_note": "как у Arsenal 12B (тоже Gemma 4)"
+  },
   "hf.co/mradermacher/Omega-Arsenal-26B-A4B-Final-i1-GGUF:Q6_K": {
    "name": "Omega-Arsenal-26B-A4B Q6 (без размышлений)",
    "key": "arsenal_26b_q6",

@@ -371,7 +371,8 @@ Ollama. Нативное окно на CustomTkinter (обычный Tkinter п�
   (`_open_about`) + «Помощь» (`_open_help`) + «Скачать модели»
   (`_open_model_library` → немодальное окно
   `model_catalog_ui.ModelCatalogWindow`: карточки из `model_catalog.MODELS`,
-  разделы `GROUPS`; новая проверенная модель = новая запись там. Качает
+  разделы `GROUPS`; новая проверенная модель = новая запись там
+  (`reply_s: None` = на стенде не проверена, карточка так и пишет). Качает
   `ollama_client.pull_model` (`POST /api/pull`, поток) через
   `ModelDownloads` - объект приложения, а не окна: окно можно закрыть,
   одно скачивание за раз, остановка = закрыть соединение, Ollama потом

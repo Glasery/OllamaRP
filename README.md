@@ -336,7 +336,12 @@ Reasoning. Повторы **не одинаковые**: уже с первог�
 нуля: Python → Ollama → модель → первый диалог, плюс подбор модели под
 объём видеопамяти), **«FAQ»** (частые вопросы), **«Скачать модели»**
 (окно с проверенными моделями: описание, размер, скорость и кнопка,
-которая скачивает модель сразу в Ollama; список — в `model_catalog.py`)
+которая скачивает модель сразу в Ollama; список — в `model_catalog.py`;
+для 8 ГБ видеопамяти и 16 ГБ ОЗУ там есть
+[Omega-Arsenal 12B Q4](https://huggingface.co/ReadyArt/Omega-Arsenal-12B-GGUF)
+(7,4 ГБ) и ещё не проверенная сжатая
+[26B IQ4_XS](https://huggingface.co/mradermacher/Omega-Arsenal-26B-A4B-Final-i1-GGUF)
+(13,9 ГБ; вручную: `ollama pull hf.co/mradermacher/Omega-Arsenal-26B-A4B-Final-i1-GGUF:IQ4_XS`))
 и **«Запустить cmd»**
 (открывает системную командную строку и окно-шпаргалку по командам Ollama
 — `ollama list` / `pull` / `run` / `ps` / `rm` / `show` … с пояснениями и
