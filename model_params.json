@@ -112,15 +112,14 @@
    "name": "Omega-Arsenal-26B-A4B IQ4_XS (без размышлений)",
    "key": "arsenal_26b_iq4xs",
    "verified": false,
-   "source": "параметры Q6_K той же модели (набор presence); своего прогона на стенде ещё нет",
+   "source": "параметры Arsenal 12B Q4_K_M (решение пользователя 2026-12-27); своего прогона на стенде ещё нет",
    "params": {
-    "temperature": 0.8,
-    "top_p": 0.92,
+    "temperature": 1.5,
+    "top_p": 0.65,
     "top_k": 40,
     "min_p": 0.08,
-    "repeat_penalty": 1.03,
-    "repeat_last_n": 512,
-    "presence_penalty": 0.3
+    "repeat_penalty": 1.05,
+    "repeat_last_n": 64
    },
    "think": false,
    "think_lock": true,

@@ -3270,12 +3270,12 @@ def test_model_catalog_data():
         tested = m["reply_s"] is not None                   # непроверенная: без цифр скорости
         assert m["size_gb"] > 0 and (m["reply_s"] > 0 and m["tps"] > 0 if tested else m["tps"] is None and m["ram_gb"])
         assert m["ram_gb"] is None or m["ram_gb"] >= m["size_gb"] * 0.9, m["tag"]
-    # сжатая 26B для 16 ГБ ОЗУ: настройки как у Q6_K и размышления выключены
+    # сжатая 26B для 16 ГБ ОЗУ: настройки как у 12B Q4_K_M и размышления выключены
     import model_catalog_ui as ui
     import model_params as mp
     small = next(m for m in mc.MODELS if m["tag"].endswith(":IQ4_XS"))
     assert "≈" not in ui.timing_text(small) and "15" in ui.timing_text(small)
-    assert mp.lookup(small["tag"])["params"] == mp.lookup(small["tag"].replace("IQ4_XS", "Q6_K"))["params"]
+    assert mp.lookup(small["tag"])["params"] == mp.lookup("hf.co/ReadyArt/Omega-Arsenal-12B-GGUF:Q4_K_M")["params"]
     assert mp.think_locked(small["tag"])
     assert mc.page_url("hf.co/a/B-GGUF:Q4_K_M") == "https://huggingface.co/a/B-GGUF"
     assert mc.is_installed("hf.co/A/B:Q4", ["HF.co/a/b:q4"]) and not mc.is_installed("hf.co/A/B:Q4", ["hf.co/A/B:Q6"])
