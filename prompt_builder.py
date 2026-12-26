@@ -336,11 +336,29 @@ DIGEST_SYSTEM_EN = (
 
 
 def digest_system(lang="ru") -> str:
-    return DIGEST_SYSTEM_EN if _is_en(lang) else DIGEST_SYSTEM
+    """Встроенный промпт памяти - его показывает окно «Промпт памяти»."""
+    return SEGMENT_SUMMARY_SYSTEM_EN if _is_en(lang) else SEGMENT_SUMMARY_SYSTEM
 
 
-def _convo(entries: list, en: bool) -> str:
+# Окно «Промпт памяти» раньше показывало как стандартный DIGEST_SYSTEM - текст
+# от прежнего устройства памяти («обнови память, сохрани важное из старой»).
+# Правка с таким началом заставляла модель переписывать в каждую сводку всю
+# историю, поэтому она считается устаревшей и заменяется встроенным промптом.
+_LEGACY_DIGEST_STARTS = tuple(x[:100] for x in (DIGEST_SYSTEM, DIGEST_SYSTEM_EN))
+
+
+def own_digest_prompt(text) -> str:
+    """Свой промпт памяти; "" - если он пуст, встроенный или устаревший."""
+    t = (text or "").strip()
+    if t in (SEGMENT_SUMMARY_SYSTEM, SEGMENT_SUMMARY_SYSTEM_EN) or t.startswith(_LEGACY_DIGEST_STARTS):
+        return ""
+    return t
+
+
+def _convo(entries: list, en: bool, hero: str = "", character: str = "") -> str:
     u_pre, a_pre = ("User: ", "Assistant: ") if en else ("Пользователь: ", "Ассистент: ")
+    if hero and character:                 # «Диалог»: обе стороны известны по именам
+        u_pre, a_pre = f"{hero}: ", f"{character}: "
 
     def _pre(m):
         who = (m.get("speaker") or "").strip()      # режим «Группа»: подписываем по имени
@@ -378,41 +396,65 @@ def build_digest_messages(old_digest: str, entries: list,
 # `MEM_SEGMENTS_KEEP`, самые старые вливаются в «долговременную» память
 # отдельным запросом. Так вход каждого скрытого запроса ограничен и не
 # растёт с длиной диалога (см. gui.App._fold_segment).
+# Тексты подобраны опытами на Arsenal 26B Q6 (2026-12-20): прежние теряли около
+# трети фактов (названия, раны, сроки) и записывали реплики «вне игры» как
+# странное поведение героя - из-за этого ломался сюжет.
 SEGMENT_SUMMARY_SYSTEM = (
-    "Ты ведёшь краткую память ролевого диалога. Тебе дают КУСОК недавних "
-    "событий - реплики и действия. Сожми ТОЛЬКО этот кусок в несколько "
-    "коротких предложений: кто что сделал и решил, изменения в отношениях, "
-    "месте и обстановке, новые и незакрытые сюжетные линии. Только факты, "
-    "без разметки и вводных фраз. Не повторяй то, что уже перечислено в "
-    "блоке «Уже известно» - только новое. Ориентир по объёму - 4-8 коротких "
-    "предложений."
+    "Ты ведёшь память ролевой игры: записываешь новые события так, чтобы "
+    "историю можно было продолжить без ошибок.\n"
+    "Выпиши из нового куска всё, что важно помнить дальше: 6-10 коротких "
+    "предложений в прошедшем времени, по порядку событий.\n"
+    "Важно: поступки, решения, открытия и тайны; имена всех упомянутых людей "
+    "и кто они; названия, числа, дни и сроки - точно как в тексте; подарки; "
+    "раны и шрамы (место на теле и причина); приметы и привычки; условные "
+    "слова; обещания; перемены в отношениях; незаконченные дела.\n"
+    "Не важно, пропускай: жесты, мимику, ход ссоры по репликам; подробности "
+    "интимной сцены (хватит одного предложения); то, что уже есть в «Уже "
+    "известно»; реплики «вне игры», вопросы про ИИ и просьбы к программе "
+    "вместе с реакцией на них - для истории этого не было, никто не вёл себя "
+    "странно.\n"
+    "Ничего не додумывай. Без заголовков и списков участников."
 )
 SEGMENT_SUMMARY_SYSTEM_EN = (
-    "You keep a brief memory of a roleplay dialogue. You are given a CHUNK of "
-    "recent events - lines and actions. Compress ONLY this chunk into a few "
-    "short sentences: who did and decided what, changes in relationships, "
-    "place and setting, new and open plot threads. Facts only, no markup or "
-    "preamble. Do not repeat what is already listed in the \"Already known\" "
-    "block - only what is new. Aim for 4-8 short sentences."
+    "You keep the memory of a roleplay: you record new events so that the "
+    "story can be continued without mistakes.\n"
+    "Write down everything from the new chunk that matters later: 6-10 short "
+    "sentences in the past tense, in the order of events.\n"
+    "Important: actions, decisions, discoveries and secrets; the names of all "
+    "people mentioned and who they are; titles, numbers, days and deadlines - "
+    "exactly as in the text; gifts; wounds and scars (place on the body and "
+    "cause); distinctive marks and habits; code words; promises; changes in "
+    "relationships; unfinished business.\n"
+    "Not important, skip: gestures, facial expressions, a quarrel line by "
+    "line; details of an intimate scene (one sentence is enough); anything "
+    "already in \"Already known\"; out-of-character remarks, questions about "
+    "AI and requests to the program, together with the reaction to them - in "
+    "the story they never happened, nobody behaved strangely.\n"
+    "Do not invent anything. No headings, no lists of participants."
 )
 
 CONSOLIDATE_SYSTEM = (
-    "Ты ведёшь долговременную память ролевого диалога. Тебе дают текущую "
-    "долговременную память и один или несколько блоков более старых событий. "
-    "Слей их в одну связную память: сохрани все важные факты (кто участники "
-    "и кто из них ГЛАВНЫЙ ГЕРОЙ / игрок, отношения между ними, ключевые "
-    "решения и события, незакрытые линии), убери мелкие подробности и "
-    "повторы. Только факты, без разметки и вводных фраз. Ориентир по объёму "
-    "- до ~20 коротких предложений."
+    "Ты ведёшь долговременную память ролевой игры. Тебе дают текущую "
+    "долговременную память и более старые события. Слей их в один связный "
+    "текст по порядку событий, до ~20 коротких предложений.\n"
+    "Сохрани точно: кто есть кто и кем приходится; названия, числа, дни и "
+    "сроки; подарки; раны и шрамы (место и причина); приметы; условные слова; "
+    "тайны; обещания и незаконченные дела; перемены в отношениях.\n"
+    "Сокращай: повторы, настроение, где персонажи стояли и что делали в ту "
+    "минуту, ход ссор и интимных сцен. Выполненные обещания отмечай как "
+    "выполненные. Ничего не додумывай. Без заголовков и вводных фраз."
 )
 CONSOLIDATE_SYSTEM_EN = (
-    "You keep a long-term memory of a roleplay dialogue. You are given the "
-    "current long-term memory and one or more blocks of older events. Merge "
-    "them into one coherent memory: keep every important fact (who the "
-    "participants are and which one is the PROTAGONIST / player, the "
-    "relationships between them, key decisions and events, open threads), "
-    "drop minor detail and repetition. Facts only, no markup or preamble. "
-    "Aim for up to ~20 short sentences."
+    "You keep the long-term memory of a roleplay. You are given the current "
+    "long-term memory and older events. Merge them into one coherent text in "
+    "the order of events, up to ~20 short sentences.\n"
+    "Keep exactly: who is who and how they are related; titles, numbers, days "
+    "and deadlines; gifts; wounds and scars (place and cause); distinctive "
+    "marks; code words; secrets; promises and unfinished business; changes in "
+    "relationships.\n"
+    "Shorten: repetition, moods, where the characters stood and what they did "
+    "at that minute, the course of quarrels and intimate scenes. Mark promises "
+    "that were kept as kept. Do not invent anything. No headings or preamble."
 )
 
 
@@ -426,39 +468,86 @@ SEGMENT_END_RULE_EN = (
 )
 
 
+def hero_note(hero: str, character: str = "", lang="ru") -> str:
+    """Кто есть кто - для запросов памяти. Сборщик видит только реплики: если
+    имя героя в них не прозвучало, он называл его по профессии («Штурман»), и
+    имя пропадало из памяти навсегда. "" - имя героя не задано."""
+    hero, character = (hero or "").strip(), (character or "").strip()
+    if not hero:
+        return ""
+    if _is_en(lang):
+        who = f"The PROTAGONIST / player is {hero}" + (f", the character is {character}" if character else "")
+        return (f"{who}. Call them by name. If the memory calls the protagonist "
+                f"something else, it is still {hero}.\n\n")
+    who = f"ГЛАВНЫЙ ГЕРОЙ / игрок - {hero}" + (f", персонаж - {character}" if character else "")
+    return (f"{who}. Называй их по именам. Если в памяти главный герой назван "
+            f"иначе, это всё равно {hero}.\n\n")
+
+
+# Включён список «Кто во что одет» (wardrobe.py): память не должна вести его
+# второй раз - модель в репликах сама «надевает» снятое («серьги качнулись»), и
+# сводка закрепляла эту ошибку. Важное о вещах (подарки, где оставили) - пишет.
+SEGMENT_CLOTHES_RULE = (
+    "Кто во что одет, ведёт отдельный список: {worn}. Поэтому не пиши, что на ком "
+    "надето, что сняли или надели. Вещи упоминай, только если их подарили, отдали, "
+    "потеряли, сломали или оставили в определённом месте (тогда - где они)."
+)
+SEGMENT_CLOTHES_RULE_EN = (
+    "What everyone wears is kept in a separate list: {worn}. So do not write what "
+    "anyone is wearing or what was taken off or put on. Mention things only if they "
+    "were given as a gift, handed over, lost, broken or left in a particular place "
+    "(then say where)."
+)
+
+
 def build_segment_summary_messages(known_memory: str, entries: list,
-                                   system_prompt: str = "", lang="ru") -> list:
+                                   system_prompt: str = "", lang="ru",
+                                   hero: str = "", character: str = "",
+                                   clothes: str = "") -> list:
     """Сводка ОДНОГО сегмента (N ходов). `known_memory` - уже собранная
     память (даётся как контекст «не повторяй это»), НЕ пересобирается.
-    `system_prompt` - своя инструкция вместо SEGMENT_SUMMARY_SYSTEM."""
+    `system_prompt` - своя инструкция вместо SEGMENT_SUMMARY_SYSTEM.
+    `hero` - имя главного героя; `character` - имя собеседника, только в
+    «Диалоге» (тогда реплики подписываются именами). `clothes` - текст «кто
+    во что одет» из списка одежды (wardrobe.worn_text), если он ведётся: тогда
+    сводка не пишет, кто что носит (SEGMENT_CLOTHES_RULE)."""
     en = _is_en(lang)
-    convo = _convo(entries, en)
+    hero, character = (hero or "").strip(), (character or "").strip()
+    convo = _convo(entries, en, hero, character)
     known = (known_memory or "").strip()
+    note = hero_note(hero, character, lang)
+    # «снятое» прямо называть пробовали - не помогает: сводка всё равно пересказывает
+    # ошибочную реплику («серьги всё ещё на ней»); такие фразы вычёркивает код
+    # (wardrobe.strip_gone_claims)
+    worn = (clothes or "").strip()
+    rule = ((SEGMENT_CLOTHES_RULE_EN if en else SEGMENT_CLOTHES_RULE).replace("{worn}", worn)
+            + "\n\n") if worn else ""
     if en:
-        user = (f"Already known (do not repeat it):\n{known or '(nothing yet)'}\n\n"
-                f"New events:\n{convo}\n\n{SEGMENT_END_RULE_EN}\n\n"
+        user = (f"{note}Already known (do not repeat it):\n{known or '(nothing yet)'}\n\n"
+                f"New events:\n{convo}\n\n{rule}{SEGMENT_END_RULE_EN}\n\n"
                 f"A brief summary of ONLY the new events:")
     else:
-        user = (f"Уже известно (не повторяй это):\n{known or '(пока ничего)'}\n\n"
-                f"Новые события:\n{convo}\n\n{SEGMENT_END_RULE}\n\n"
+        user = (f"{note}Уже известно (не повторяй это):\n{known or '(пока ничего)'}\n\n"
+                f"Новые события:\n{convo}\n\n{rule}{SEGMENT_END_RULE}\n\n"
                 f"Краткая сводка ТОЛЬКО новых событий:")
-    default_sys = SEGMENT_SUMMARY_SYSTEM_EN if en else SEGMENT_SUMMARY_SYSTEM
-    return [{"role": "system", "content": (system_prompt or "").strip() or default_sys},
+    return [{"role": "system", "content": own_digest_prompt(system_prompt) or digest_system(lang)},
             {"role": "user", "content": user}]
 
 
-def build_consolidation_messages(mem_head: str, old_segments: list, lang="ru") -> list:
+def build_consolidation_messages(mem_head: str, old_segments: list, lang="ru",
+                                 hero: str = "", character: str = "") -> list:
     """Влить старые сводки-сегменты в долговременную память `mem_head`.
     Вход ограничен: голова (~20 предложений) + пара коротких блоков."""
     en = _is_en(lang)
     blocks = "\n\n".join(s.strip() for s in (old_segments or []) if s and s.strip())
     head = (mem_head or "").strip()
+    note = hero_note(hero, character, lang)
     if en:
-        user = (f"Long-term memory:\n{head or '(empty)'}\n\n"
+        user = (f"{note}Long-term memory:\n{head or '(empty)'}\n\n"
                 f"Older blocks to merge in:\n{blocks}\n\n"
                 f"Merged long-term memory:")
     else:
-        user = (f"Долговременная память:\n{head or '(пусто)'}\n\n"
+        user = (f"{note}Долговременная память:\n{head or '(пусто)'}\n\n"
                 f"Старые блоки для вливания:\n{blocks}\n\n"
                 f"Объединённая долговременная память:")
     default_sys = CONSOLIDATE_SYSTEM_EN if en else CONSOLIDATE_SYSTEM
@@ -591,6 +680,26 @@ STORY_INSTRUCTIONS = (
     "используя персонажей как основу. Локации по ходу истории могут меняться. "
     "У рассказа должны быть начало, развитие и логическое завершение. "
     "Не задавай вопросов пользователю и не проси уточнений - просто напиши историю целиком."
+)
+# рассказ пишется несколькими запросами (story_run): что именно писать сейчас,
+# сказано в задании - последней реплике
+STORY_PART_INSTRUCTIONS = (
+    "Ты пишешь большой художественный рассказ от третьего лица, часть за частью. "
+    "Персонажи и сценарий ниже - основа; локации могут меняться. Что писать сейчас, "
+    "сказано в последнем задании автора: выполняй его точно и не забегай вперёд. "
+    "Не спеши: показывай сцены - действия, живые диалоги, мысли, запахи, звуки, "
+    "детали, - а не пересказывай события. Каждый персонаж говорит по-своему. "
+    "Следи, чтобы новое не противоречило написанному. Не задавай вопросов и не "
+    "обращайся к автору."
+)
+STORY_PART_INSTRUCTIONS_EN = (
+    "You are writing a long third-person work of fiction, part by part. The "
+    "characters and the scenario below are the basis; locations may change. What to "
+    "write now is said in the author's last task: follow it exactly and do not jump "
+    "ahead. Do not hurry: show scenes - actions, living dialogue, thoughts, smells, "
+    "sounds, details - instead of retelling events. Every character speaks in their "
+    "own way. Make sure the new text does not contradict what is written. Do not ask "
+    "questions or address the author."
 )
 STORY_INSTRUCTIONS_EN = (
     "Write a coherent third-person work of fiction from the scenario below, "
@@ -758,8 +867,11 @@ def build_system_prompt(character: "Optional[Character]" = None,
                         extra_details: str = "",
                         reasoning_nudge: bool = False,
                         structured_dialogue: bool = False,
+                        story_part: bool = False,
                         lang: str = "ru") -> str:
     """
+    story_part: «История» по частям (story_run) - инструкции «пиши часть по
+        заданию» вместо «напиши историю целиком».
     mode: "dialogue" - обычный ролплей-чат, "story" - генератор истории.
 
     reasoning_nudge: если True - в самое начало промпта добавляется
@@ -803,6 +915,9 @@ def build_system_prompt(character: "Optional[Character]" = None,
         lang_reminder = LANGUAGE_REMINDER
         structured_text = STRUCTURED_DIALOGUE_INSTRUCTIONS
         extra_header = "## Дополнительные детали"
+
+    if mode == "story" and story_part:
+        instructions = STORY_PART_INSTRUCTIONS_EN if en else STORY_PART_INSTRUCTIONS
 
     if characters is None:
         characters = [character] if character is not None else []

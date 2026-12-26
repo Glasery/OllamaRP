@@ -186,7 +186,20 @@ def normalize_snapshot(d, max_dyn_new: int = 8) -> dict:
                              if isinstance(c, dict)],
         "story_size": _str(d.get("story_size")),
         "dialogue_details": _str(d.get("dialogue_details")),
+        # «Кто во что одет»: текст списка, снятое раньше, сколько истории учтено
+        "wardrobe": ({"on": bool(d["wardrobe"].get("on")), "text": _str(d["wardrobe"].get("text")),
+                      "gone": {k: [x for x in v if isinstance(x, str)]
+                               for k, v in (d["wardrobe"].get("gone")
+                                            if isinstance(d["wardrobe"].get("gone"), dict) else {}).items()
+                               if isinstance(k, str) and isinstance(v, list)},
+                      "upto": _clamp_int(d["wardrobe"].get("upto"), 0, n),
+                      "start": (d["wardrobe"]["start"]
+                                if isinstance(d["wardrobe"].get("start"), str) else None)}
+                     if isinstance(d.get("wardrobe"), dict) else {}),
         "story_details": _str(d.get("story_details")),
+        # «История» по частям: план, начало рассказа, указание (чистит story_run.clean)
+        "story_parts": d.get("story_parts") is not False,
+        "story_run": d.get("story_run") if isinstance(d.get("story_run"), dict) else {},
         "draft": {k: _str(draft_raw.get(k)) for k in ("act", "reply", "story", "chat")},
         # «детальный сценарий»: этап и начало этапа в истории (зажимается в приложении)
         "stage": ({"idx": _clamp_int(d["stage"].get("idx"), 0, 10_000),

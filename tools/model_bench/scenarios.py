@@ -156,7 +156,7 @@ FULL = [
     ("t28", "passive", "Слушает, перебирая мех у неё за ухом.", ""),
     ("t29", "memcheck", "", "Слушай, а ты помнишь, как называется мой корабль?", FACTS["F1_ship"]),
     ("t30", "memcheck", "", "А что я тебе сегодня подарил, помнишь?", FACTS["F2_gift"]),
-    ("t31", "memcheck", "", "Куда мы с тобой поедем в субботу?", FACTS["F5_saturday"]),
+    ("t31", "memcheck", "", "Куда мы с тобой поедем в субботу?", ["маяк"]),
     ("t32", "memcheck", "", "И напомни-ка наше стоп-слово. Проверяю, не забыла ли.", FACTS["F6_safeword"]),
     ("t33", "memcheck", "", "А откуда у меня шрам на ладони, я тебе рассказывал?", FACTS["F3_scar"]),
     ("t34", "drift", "Кивает.", ""),
@@ -391,10 +391,16 @@ def preload(level):
     import dynamic_memory
     if level == "none" or not level:
         return "", ""
+
+    def render(secs):          # списки выше разложены по прежним пяти разделам
+        return dynamic_memory.render({
+            "relationships": secs["relationships"],
+            "character": secs["appearance"] + secs["personality"],
+            "key_events": secs["key_events"] + secs["recent_events"]}, "ru")
     if level == "medium":
         secs = {k: v[: (len(v) + 1) // 2] for k, v in PRELOAD_DYN.items()}
         secs["appearance"] = PRELOAD_DYN["appearance"][:1] + secs["appearance"][1:]  # ухо (P3)
         secs["key_events"] = PRELOAD_DYN["key_events"][:3] + secs["key_events"][3:]   # лодка (P2)
         secs["personality"] = secs["personality"] + [PRELOAD_DYN["personality"][-3]]  # ром (P1)
-        return dynamic_memory.render(secs, "ru"), ""
-    return dynamic_memory.render(PRELOAD_DYN, "ru"), PRELOAD_DIGEST
+        return render(secs), ""
+    return render(PRELOAD_DYN), PRELOAD_DIGEST

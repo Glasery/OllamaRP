@@ -288,7 +288,7 @@ class Bench:
             self.progress(f"{set_name}: ход {i + 1}/{len(steps)} ({st['kind']})")
             prev_replies = [m["content"] for m in sess.history if m["role"] == "assistant"]
             t0 = time.time()
-            rec = sess.turn(st["action"], st["speech"], SEED_BASE + i)
+            rec = sess.turn(st["action"], st["speech"], SEED_BASE + param_sets.seed_shift(set_name) + i)
             if rec["error"] and not client.version():
                 self._wait_ollama()          # ход не засчитан - переиграем его же
                 continue
@@ -424,8 +424,9 @@ class Bench:
                 self.log("  баллы: " + ", ".join(f"{n} {v}" for n, v in
                                                 sorted(scores.items(), key=lambda kv: -kv[1])))
                 self.log(f"  лучший набор: {best}")
-                self._save(os.path.join(self.out, "models", f"{key}_choice.json"),
-                           {"scores": scores, "best": best, "phase": phase, "time": now()})
+                if not any(param_sets.seed_shift(n) for n in scores):    # повторы выбор не меняют
+                    self._save(os.path.join(self.out, "models", f"{key}_choice.json"),
+                               {"scores": scores, "best": best, "phase": phase, "time": now()})
                 if plan.get("then_full") and scenario != "full":
                     self.log(f"  полный прогон (40 ходов, память) набором {best}")
                     d = self.run(key, model, "full", True, best, sets[best], max_turns)

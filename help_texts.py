@@ -43,7 +43,9 @@ _ABOUT_RU = [
            "делится на действие/чувства (курсивом) и прямую речь."),
     ("li", "История — генерация цельного текста по заданным параметрам: "
            "главный герой, один или несколько персонажей, сценарий, желаемый "
-           "объём. Пошаговый ввод не нужен — можно просто просить продолжать."),
+           "объём. Пошаговый ввод не нужен — можно просто просить продолжать. "
+           "С галкой «Писать по частям, с проверками» длинный рассказ пишется "
+           "несколькими запросами по этапам сценария, пока не пройдены все."),
     ("li", "Чат — режим без ролевых промптов и сцены. System-промпт не "
            "отправляется, влияют только параметры генерации и сама модель. "
            "Удобно тестировать поведение модели «как есть»."),
@@ -121,7 +123,8 @@ _ABOUT_EN = [
     ("li", "Story — generation of a whole text from preset parameters: the "
            "protagonist, one or more characters, a scenario, the desired "
            "length. No step-by-step input needed — you can just ask it to "
-           "continue."),
+           "continue. With “Write in parts, with checks” a long story is "
+           "written in several requests, stage by stage, until all are done."),
     ("li", "Chat — a mode with no roleplay prompts and no scene. No system "
            "prompt is sent; only the generation parameters and the model "
            "itself matter. Handy for testing the model's behaviour as is."),
@@ -387,7 +390,11 @@ _FAQ_RU = [
           "возьмите модель поменьше."),
 
     ("q", "Где взять другие модели?"),
-    ("p", "Каталог — ollama.com/library (ollama pull <имя>). GGUF-модели с "
+    ("p", "Кнопка «Скачать модели» открывает список проверенных моделей с "
+          "описанием, размером и скоростью; «Скачать» ставит модель сразу в "
+          "Ollama, и она появляется в списке моделей. Остановленное "
+          "скачивание продолжается с того же места. Остальные модели — "
+          "в каталоге ollama.com/library (ollama pull <имя>). GGUF-модели с "
           "HuggingFace ставятся напрямую: ollama pull hf.co/<автор>/<репо>:"
           "<квант>. Скачанное показывает ollama list."),
 
@@ -406,11 +413,28 @@ _FAQ_RU = [
           "собеседник, скрыты — чтобы добраться до меню. Эмотиконы — экспериментально, только Windows, "
           "выключены по умолчанию. Если под картинками в форме персонажа выбрать эмоции, "
           "после каждой реплики персонажа приложение коротким скрытым запросом узнаёт "
-          "её эмоцию и показывает подходящую картинку (отключается галкой «Эмотикон "
-          "по эмоции реплики» в Settings). Фото копируются в папку photos рядом с "
+          "её эмоцию и показывает подходящую картинку (отключается галкой «Следить "
+          "за эмоциями» на вкладке «Сцена»). Фото копируются в папку photos рядом с "
           "пресетами (оригинал не меняется) и в промпт модели не попадают. "
           "Нужен пакет Pillow (pip install pillow); без него всё работает, "
           "просто без фото."),
+
+    ("q", "Модель забывает, что снято и что надето. Как помочь?"),
+    ("p", "На вкладке «Сцена» (режимы «Диалог» и «Группа») есть галка «Следить за одеждой» и "
+          "кнопка «▸ Одежда», которая раскрывает список. В нём отдельное поле на героя и на каждого "
+          "персонажа сцены, вещи через запятую — одежда, украшения и всё, что закреплено или вставлено. "
+          "Кнопка «Предложить по сценарию» просит модель подобрать начальную одежду по месту, "
+          "погоде, сценарию и внешности; список можно поправить руками до начала и в любой "
+          "момент диалога. При включённой галке модель видит список в каждом запросе, а раз в 3 "
+          "реплики персонажа короткий скрытый запрос сама его обновляет. Запрос идёт после "
+          "реплики, пока вы её читаете; если ответите раньше, он прервётся и повторится позже, "
+          "так что ждать его не приходится. Главная польза — долгие диалоги: вещь, о которой "
+          "давно не говорили, не потеряется при пересборке памяти. Память диалога при этом не "
+          "записывает, кто что носит (этим занят список), но помнит подарки и где что оставили; "
+          "фразу «снятая вещь всё ещё на ней» приложение из памяти вычеркнет. "
+          "Список хранится вместе с "
+          "сохранённым диалогом, «Очистить» возвращает его к началу. Модель иногда ошибается — "
+          "тогда просто исправьте строку; запросы видны в Logs."),
 
     ("q", "Как сохранить диалог и продолжить его позже?"),
     ("p", "Кнопка «Сохранения…» под «Экспорт…» в чате. Введите название и "
@@ -428,7 +452,7 @@ _FAQ_RU = [
           "персонажа (выберите «Персонаж» и «Второй персонаж»), по желанию третий "
           "(«Третий персонаж»; «—» — без него), и вы — молчаливый "
           "наблюдатель. Персонажи говорят друг с другом сами: «▶ Авто» — до лимита "
-          "реплик, «‖ Пауза» — остановить после текущей, «» Шаг» — одна реплика. "
+          "реплик (его можно менять на ходу), «‖ Пауза» — остановить после текущей, «» Шаг» — одна реплика. "
           "Чтобы вмешаться, наберите реплику, выберите «Кому» (персонаж или «Всем») и "
           "нажмите «Отправить»: она встанет сразу после текущей. Если персонаж "
           "обратился к вам, автодиалог ждёт: ответьте или нажмите «▶ Авто» / «» Шаг». "
@@ -436,7 +460,9 @@ _FAQ_RU = [
           "только на чтение прямо под выбором персонажа. Имена всех персонажей и героя "
           "должны различаться. Переключатель «Заглушить» под персонажем "
           "временно убирает его из сцены. Если остался один персонаж, герой общается "
-          "только с ним, а автодиалог недоступен. Втроём на реплику «всем» отвечает "
+          "только с ним, а автодиалог недоступен. Если снять «Заглушить» посреди "
+          "разговора, приложение подскажет остальным, что участник вернулся, и они "
+          "к нему обратятся. Втроём на реплику «всем» отвечает "
           "тот, кто дольше молчал; если двое увлеклись разговором, третий через "
           "несколько реплик вступает сам. Длина реплик меняется от "
           "хода к ходу: то короткая фраза, то пара предложений, то развёрнутый "
@@ -445,14 +471,22 @@ _FAQ_RU = [
           "персонаж говорит только за себя: если модель всё же впишет в реплику "
           "чужие слова с подписью («…» — Имя), реплика обрезается до этого места."),
 
+    ("q", "Что значит «Память собирается в фоне…» внизу окна?"),
+    ("p", "В «Диалоге» память диалога, память персонажа и список одежды собираются "
+          "после реплики, пока вы её читаете и пишете ответ, по одному запросу за раз. "
+          "Ждать их не нужно: если вы отправили ход раньше, сборка прервётся без следа "
+          "и повторится после следующей реплики. Только если память отстала сильно "
+          "(вы много раз подряд отвечали очень быстро), она соберётся перед репликой, "
+          "как раньше, — тогда ответ придёт на 10–20 секунд позже."),
     ("q", "Что такое динамическая память персонажа?"),
     ("p", "Галка в «Настроить» у персонажа (только собеседник). Приложение "
           "само ведёт краткий список самого важного, что с персонажем "
-          "случилось, из пяти разделов: изменения отношений, внешности и характера, "
-          "важные и недавние события. Она хранится в пресете и переживает "
+          "случилось, из трёх разделов: отношения, изменения персонажа, важные "
+          "события и факты. Она хранится в пресете и переживает "
           "отдельные диалоги, так что персонаж помнит прошлые встречи. "
-          "Обновляется отдельным запросом в ходе диалога (не в тот же ход, когда "
-          "собиралась память диалога), ответ модели — JSON по схеме, поэтому "
+          "Обновляется отдельным запросом в ходе диалога, в фоне, пока вы читаете "
+          "реплику (после сводки памяти диалога). Приложение подсказывает модели названия, "
+          "имена и дни из новых событий, чтобы они не терялись. Ответ модели — JSON по схеме, поэтому "
           "структура не теряется. Не растёт выше лимита (по умолчанию 8000 "
           "символов, настраивается в Settings). Текст можно править руками; есть "
           "кнопки «Очистить динамическую память» и «Промпт динамической памяти…» "
@@ -494,6 +528,25 @@ _FAQ_RU = [
           "Короче: небольшой num_predict и правило в «Конфигурации» вроде "
           "«не больше 2–3 абзацев за ответ»."),
 
+    ("q", "Как получить длинную историю, чтобы модель не спешила?"),
+    ("p", "Вкладка «История»: выберите «Размер истории» от «рассказ средней "
+          "длины» и оставьте галку «Писать по частям, с проверками». Модель "
+          "пишет часть за частью; после части отдельный запрос проверяет, всё "
+          "ли из этапа произошло, и только тогда идёт следующий."),
+    ("p", "Этапы и условия можно задать самому: «Сценарий» → «Настроить» → "
+          "детальный сценарий. Для «Истории» у этапа есть «Минимум абзацев» и "
+          "«Макс. дописываний»: не хватает абзацев или не произошло нужное — "
+          "приложение просит модель продолжить ещё раз. Пусто — авто. Если "
+          "этапов нет, план составит модель. «Стоп» "
+          "останавливает, «Продолжить историю» идёт с того же места, указание "
+          "в поле ввода действует до конца рассказа, «Дальше ▶» — к следующему "
+          "этапу."),
+
+    ("q", "Как увеличить шрифт в чате?"),
+    ("p", "Кнопки «A−» и «A+» над чатом, Ctrl + колесо мыши или Ctrl + «+» / "
+          "«−»; Ctrl + 0 — обычный размер. Меняются чат и поля ввода во всех "
+          "режимах, размер запоминается."),
+
     ("q", "Ответ пустой или обрывается на полуслове."),
     ("p", "Увеличьте num_predict — скорее всего упёрлись в лимит. Проверьте "
           "стоп-строки в «Настройках»: лишняя стоп-строка может резать ответ "
@@ -518,6 +571,10 @@ _FAQ_RU = [
           "Последние 4 хода при этом всегда уходят модели целиком, а под "
           "памятью стоит пометка, что сюжет уже идёт: без этого модель после "
           "сборки памяти часто начинала сценарий заново. "
+          "Имя главного героя берётся из его карточки, поэтому заполните там "
+          "поле имени: в памяти герой будет назван по имени. "
+          "Что записывать, задаёт кнопка «Промпт памяти»; «Сбросить к "
+          "стандартному» возвращает встроенный текст. "
           "Для коротких сессий память не нужна: поставьте 0 (поле «Память: "
           "пересборка каждые N ходов» на вкладке «Настройки»)."),
 
@@ -624,7 +681,11 @@ _FAQ_EN = [
           "model."),
 
     ("q", "Where do I get other models?"),
-    ("p", "The catalog is ollama.com/library (ollama pull <name>). GGUF "
+    ("p", "The “Download models” button opens a list of tested models with "
+          "a description, size and speed; “Download” installs the model "
+          "straight into Ollama and it appears in the model list. A stopped "
+          "download continues from the same place. Other models are in the "
+          "catalog at ollama.com/library (ollama pull <name>). GGUF "
           "models from HuggingFace install directly: ollama pull "
           "hf.co/<author>/<repo>:<quant>. ollama list shows what is "
           "downloaded."),
@@ -646,10 +707,27 @@ _FAQ_EN = [
           "default. If you pick emotions under the pictures in a character's form, "
           "after each of the character's lines the app finds out its emotion with a "
           "short hidden request and shows a matching picture (turn it off with "
-          "“Emoticon by the emotion of the line” in Settings). Pictures are copied into a photos folder next to the "
+          "“Track emotions” on the “Scene” tab). Pictures are copied into a photos folder next to the "
           "presets (the original is untouched) and never go into the model's "
           "prompt. Needs the Pillow package (pip install pillow); without it "
           "everything works, just without photos."),
+
+    ("q", "The model forgets what was taken off and what is worn. How can I help it?"),
+    ("p", "On the “Scene” tab (“Dialogue” and “Group” modes) there is a “Track clothes” "
+          "checkbox and a “▸ Clothes” button that opens the list: a separate field for the hero "
+          "and each character on the scene, items separated by commas — clothes, jewellery and anything fastened or inserted. "
+          "“Suggest from the scenario” asks the model to choose the starting clothes from the "
+          "place, weather, scenario and appearance; you can edit the list by hand before and at "
+          "any moment of the dialogue. With the checkbox on, the model sees the list in every "
+          "request, and every 3 character lines a short hidden request updates it. The request "
+          "runs after the line while you read it; if you answer earlier it stops and repeats "
+          "later, so you never wait for it. The main benefit is long dialogues: an item nobody "
+          "mentioned for a long time is not lost when the memory is rebuilt. The dialogue memory "
+          "then does not record what anyone wears (the list does that), but it keeps gifts and "
+          "where things were left; a line saying a removed item is “still on” is struck out "
+          "of the memory. The list is saved "
+          "with the dialogue, “Clear” returns it to the start. The model sometimes errs — just "
+          "fix the line; the requests are shown in Logs."),
 
     ("q", "How do I save a dialogue and continue it later?"),
     ("p", "The “Saves…” button under “Export…” in the chat. Enter a name and "
@@ -666,7 +744,7 @@ _FAQ_EN = [
           "characters (pick “Character” and “Second character”), an optional third one "
           "(“Third character”; “—” means none), and you as a silent "
           "observer. The characters talk to each other by themselves: “▶ Auto” — up to "
-          "the line limit, “‖ Pause” — stop after the current line, “» Step” — one line. "
+          "the line limit (you can change it on the go), “‖ Pause” — stop after the current line, “» Step” — one line. "
           "To step in, type a line, choose “To” (a character or “Everyone”) and press "
           "“Send”: it goes in right after the current line. If a character addresses you, "
           "the auto-dialogue waits: answer or press “▶ Auto” / “» Step”. Each character's "
@@ -674,7 +752,9 @@ _FAQ_EN = [
           "The names of all characters and the hero must differ. The “Mute” switch "
           "under a character temporarily removes them from the scene. When only one "
           "character is left, the hero talks only to them and the auto-dialogue is "
-          "unavailable. With three characters, a line said to everyone is answered by "
+          "unavailable. If you turn “Mute” off in the middle of a conversation, the app "
+          "tells the others that the participant is back, so that they address them. "
+          "With three characters, a line said to everyone is answered by "
           "the one who has been silent longest; if two get carried away, the third "
           "joins in by themselves after a few lines. Line length changes from turn to turn: a short phrase, a couple "
           "of sentences or a longer answer; a short line is more often followed by a "
@@ -683,14 +763,24 @@ _FAQ_EN = [
           "writes someone else's tagged words into a line («…» - Name), the line is "
           "cut at that point."),
 
+    ("q", "What does “Memory is being built in the background…” at the bottom mean?"),
+    ("p", "In “Dialogue” the dialogue memory, the character memory and the clothes list "
+          "are built after the reply, while you read it and type your answer, one "
+          "request at a time. You do not have to wait: if you send your turn earlier, "
+          "the work stops without a trace and is repeated after the next reply. Only "
+          "when the memory falls far behind (you answered very fast many times in a "
+          "row) is it built before the reply, as before — then the answer comes "
+          "10–20 seconds later."),
     ("q", "What is a character's dynamic memory?"),
     ("p", "A checkbox in “Manage” of a character (companions only). The app "
           "keeps a brief list of the most important things that happened to "
-          "the character, in five sections: relationship, appearance and "
-          "personality changes, key and recent events. It is stored in the "
+          "the character, in three sections: relationships, character changes, "
+          "key events and facts. It is stored in the "
           "preset and survives separate dialogues, so the character remembers "
           "past meetings. It is updated by a separate request during the "
-          "dialogue (never in the same turn as the dialogue memory is built); "
+          "dialogue, in the background while you read the reply (after a dialogue "
+          "memory summary); the app points the model to names, places and days from "
+          "the new events so they are not lost; "
           "the model answers with a JSON object by schema, so the structure is "
           "never lost. It never grows beyond the limit (8000 characters by "
           "default, adjustable in Settings). You can edit the text by hand; "
@@ -731,6 +821,25 @@ _FAQ_EN = [
           "and a rule in “Configuration” like “no more than 2–3 paragraphs per "
           "reply”."),
 
+    ("q", "How do I get a long story that does not hurry?"),
+    ("p", "“Story” tab: pick a “Story length” from “medium-length” up and keep "
+          "“Write in parts, with checks” on. The model writes part by part; "
+          "after a part a separate request checks that everything in the stage "
+          "has happened, and only then the next stage starts."),
+    ("p", "You can set the stages and conditions yourself: “Scenario” → "
+          "“Manage” → detailed scenario. For “Story” a stage has “Min. "
+          "paragraphs” and “Max. extra requests”: if the text is too short or "
+          "the needed events have not happened, the app asks the model to go "
+          "on. Empty means auto. If there are no stages, the model makes "
+          "the plan. “Stop” stops, “Continue story” goes on from the same "
+          "place, a direction in the input field works until the end of the "
+          "story, “Next ▶” jumps to the next stage."),
+
+    ("q", "How do I make the chat font bigger?"),
+    ("p", "The “A−” and “A+” buttons above the chat, Ctrl + mouse wheel or "
+          "Ctrl + “+” / “−”; Ctrl + 0 is the normal size. The chat and the "
+          "input fields change in all modes; the size is remembered."),
+
     ("q", "The reply is empty or cut off mid-word."),
     ("p", "Raise num_predict — you probably hit the limit. Check the stop "
           "strings in “Settings”: an extra stop string can cut the reply at "
@@ -756,7 +865,11 @@ _FAQ_EN = [
           "overflow. The last 4 turns are always sent to the model in full, and "
           "the memory carries a note that the plot is already under way: "
           "without it, the model often restarted the scenario after the memory "
-          "was rebuilt. For short sessions the memory is not needed: set it to 0 "
+          "was rebuilt. The protagonist's name is taken from their card, so fill "
+          "in the name field there: the memory will then call them by name. "
+          "The “Memory prompt” button sets what gets recorded; “Reset to "
+          "default” brings back the built-in text. "
+          "For short sessions the memory is not needed: set it to 0 "
           "(the “Memory: rebuild every N turns” field on the “Settings” tab)."),
 
     ("q", "What should I choose for the Reasoning setting?"),

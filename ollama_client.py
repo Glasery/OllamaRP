@@ -99,6 +99,45 @@ def list_models() -> list:
         raise OllamaError(msg) from e
 
 
+def pull_model(model: str, on_progress=None, cancelled=None) -> bool:
+    """
+    Скачать модель в Ollama (POST /api/pull). True - скачана, False - остановлена
+    (`cancelled()` вернула True). Остановка - закрытие соединения: Ollama прекращает
+    скачивание, а готовую часть хранит, следующий вызов продолжит с неё.
+
+    on_progress(status, done, total) - байты по всем файлам модели вместе.
+    Ошибка Ollama (нет такой модели, нет места, нет сети) -> OllamaError.
+    """
+    parts = {}                              # digest -> (скачано, всего)
+    try:
+        # чтение до 15 минут: проверка суммы большого файла идёт без сообщений
+        with requests.post(f"{OLLAMA_URL}/api/pull", json={"model": model, "stream": True},
+                           stream=True, timeout=(10, 900)) as resp:
+            if resp.status_code >= 400:
+                raise OllamaError(_error_detail(resp))
+            for line in resp.iter_lines():
+                if cancelled is not None and cancelled():
+                    return False
+                data = _stream_json(line)
+                if not isinstance(data, dict):
+                    continue
+                if data.get("error"):
+                    raise OllamaError(str(data["error"]))
+                total = data.get("total")
+                if data.get("digest") and isinstance(total, (int, float)) and total > 0:
+                    parts[data["digest"]] = (data.get("completed") or 0, total)
+                if on_progress is not None:
+                    on_progress(str(data.get("status") or ""), sum(d for d, _ in parts.values()),
+                                sum(n for _, n in parts.values()))
+                if data.get("status") == "success":
+                    return True
+    except requests.exceptions.RequestException as e:
+        import i18n
+        raise OllamaError(i18n.t("mc_broken")) from e
+    import i18n
+    raise OllamaError(i18n.t("mc_broken"))
+
+
 def model_capabilities(model: str) -> set:
     """
     Множество возможностей модели по POST /api/show, например

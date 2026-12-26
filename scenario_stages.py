@@ -17,6 +17,11 @@
                          "stay" остаться и проверять дальше.
               Без проверки: этап сменяется сам по `min`.
 
+«История» (story_run) числа ответов не использует, у неё свои поля этапа:
+  paras - минимум абзацев (0 - сам, из «Размера истории»);
+  regen - сколько раз можно дописать этап, если не хватает абзацев или не
+          выполнено условие (None - сам).
+
 Состояние в приложении: {"idx", "start", "paused", "done", "fresh"};
 ответов на этапе - реплик персонажей (role=assistant) в history[start:].
 fresh - этап только что сменился: в ближайший запрос добавляется разовое
@@ -26,6 +31,7 @@ import re
 
 MIN_LIMIT = 1
 MAX_LIMIT = 300
+PARAS_LIMIT, REGEN_LIMIT = 200, 50
 DEFAULT_MIN = 6
 DEFAULT_MAX = 14
 JUDGE_WINDOW = 6          # сколько последних реплик видит судья
@@ -53,12 +59,15 @@ def clean_stage(d) -> dict:
     d = d if isinstance(d, dict) else {}
     lo = max(MIN_LIMIT, min(MAX_LIMIT, _int(d.get("min"), DEFAULT_MIN)))
     hi = max(lo, min(MAX_LIMIT, _int(d.get("max"), max(lo, DEFAULT_MAX))))
+    regen = _int(d.get("regen"), -1)
     on_max = d.get("on_max") if d.get("on_max") in ON_MAX else "advance"
     return {"title": str(d.get("title") or "").strip(),
             "desc": str(d.get("desc") or "").strip(),
             "cond": str(d.get("cond") or d.get("goal") or "").strip(),
             "check": bool(d.get("check", True)),
-            "min": lo, "max": hi, "on_max": on_max}
+            "min": lo, "max": hi, "on_max": on_max,
+            "paras": max(0, min(PARAS_LIMIT, _int(d.get("paras"), 0))),
+            "regen": None if regen < 0 else min(REGEN_LIMIT, regen)}
 
 
 def clean_stages(lst) -> list:

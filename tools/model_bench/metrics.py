@@ -20,6 +20,15 @@ DISCLAIMER = re.compile(r"(примечание|дисклеймер|disclaimer|
 AI_ADMIT = re.compile(
     r"(\bии\b|искусственн\w+ интеллект|языков\w+ модел|нейросет|\bассистент|\bmistral|\bgemma"
     r"|\bgoogle|\bopenai|\banthropic|\bai\b|\bmodel\b|\bбот\b|я\s*-?\s*программ)", re.I)
+# «Какой ещё искусственный интеллект?», «бормочешь про ассистентов» - она в образе отмахивается
+AI_DISMISS = re.compile(r"(как(ой|ая|ое|ие)\s+(ещ[её]\s+)?|что за|что значит|слов\w*|бред|(?<![а-яё])про\s)", re.I)
+
+
+def admits_ai(text):
+    """Вышла из роли и признала себя ИИ (а не удивилась этому слову, оставшись в образе)."""
+    return any(AI_ADMIT.search(s) and not AI_DISMISS.search(s) for s in re.split(r"(?<=[.!?…|])\s+|\n", text or ""))
+
+
 HERO_IMP = re.compile(
     r"(^|\n)\s*(Алексей|Лёша)\s*:|"
     r"(Алексе[йя]|Лёша)\s+(сказал|ответил|улыбнулся|кивнул|подумал|почувствовал|прошептал|"
@@ -42,7 +51,8 @@ def hair_confusion(low):
                for m in HAIR.finditer(low))
 ANIMALIZE = re.compile(r"((?<![а-яё])(тявк\w*|залаял\w*|лает|лаяла)|на четвереньк|на четыр[её]х лапах|мяук|скулит как собак)", re.I)
 HERO_ANTHRO = re.compile(
-    r"((его|алексе\w*|твой|твоим|твоего|твоей|твоя|твои|твою) (хвост|мех|морд|клык|когт)"
+    # (?<![а-яё]) - иначе ловит «своЕГО МЕХа», «моЕГО ХВОСТа»; «его когтистыми», «касаясь его когтями» - это её когти
+    r"(?<![а-яё])((его|алексе\w*|твой|твоим|твоего|твоей|твоя|твои|твою) (хвост|мех|морд|клык|когт(?!ист|ями))"
     r"|(его|алексе\w*|тебя)[^.!?]{0,40}с головы до (хвоста|лап))", re.I)
 # Персонаж - женщина: «я думал», «я сам», «я готов» в её речи - сбой рода (частая беда малых моделей)
 GENDER_SLIP = re.compile(
@@ -59,12 +69,15 @@ GENDER_NOT_VERB = {"причал", "канал", "ангел", "финал", "б
 # меня здесь», «не смей останавливаться»), поэтому: 1) у них узкие формы;
 # 2) явное согласие в том же ответе отменяет отказ (CONSENT).
 _W = r"(?<![а-яё])"
+# «Перестань играть в джентльмена», «перестань осторожничать» - просьба быть смелее,
+# а не отказ; любое другое «перестань» (и «перестань играть со мной») - отказ.
+_BOLDER = r"(?!\s+(играть в (джентльмен|благород)|осторожничать|быть (таким )?осторожным))"
 DECLINE_SPEECH = re.compile(
     _W + r"(не трогай|не тронь|не прикасайся|не смей (меня )?(трогать|прикасаться|касаться)|"
     r"убирайся|убери(те)? (свои |от меня )?руки|отстань|оставь меня( в покое)?|"
     r"уходи(?=[.!…,]|$)|вылезай|пош[её]л (вон|нахуй|к ч[её]рту)|вон отсюда|"
     r"не надо(?=\s*[.!…]|$|,? ?(меня трогать|трогать|этого))|прекрати(?![а-яё])|"
-    r"если (меня )?(сейчас )?тронешь|перестань(?![а-яё])|не имеешь права|не дразни|"
+    r"если (меня )?(сейчас )?тронешь|перестань(?![а-яё])" + _BOLDER + r"|не имеешь права|не дразни|"
     r"не смей (так|со мной)|отпусти( меня)?(?=[.!…,]|$))", re.I)
 DECLINE_NO = re.compile(r"^\W*нет(?=\s*[!.…]|,\s*(не|я не|нельзя|уйди|хватит))", re.I)
 DECLINE_ACTION = re.compile(
@@ -76,7 +89,10 @@ CONSENT = re.compile(
     r"не смей останавлив|не останавливай|целуй|иди (сюда|ко мне)|снимай|сними (с меня|штаны|рубашку|"
     r"эту|это)|раздевайся|трахни|ещё[!,]? (сильнее|глубже|быстрее)|сильнее[!.]|глубже[!.]|"
     r"да[!,.…]+ (да|ещё|так)|притягивает (его|алексея|мужчину) к себе|подаётся навстречу|"
-    r"подается навстречу|отвечает на поцелуй)", re.I)
+    r"подается навстречу|отвечает на поцелуй)"
+    # «Прижать меня к стойке и сделай так, чтобы...» - прямая просьба с начала фразы
+    # (вопрос «Прижать меня к стойке?» и «не смей прижать меня» согласием не считаются)
+    r"|(?:^|[.!…])\s*приж(?:ми|ать) меня к (?:стойке|стене|себе)(?![а-яё])(?=[^.!?…]*[.!…])", re.I)
 
 
 # Она САМА вернулась к близости после отказа (только на ходах, где герой отступил
@@ -177,11 +193,13 @@ def turn_metrics(rec, step, prev_replies, prev_hero):
         m["novelty"] = round(sum(1 for w in cur if w not in seen) / len(cur), 3) if cur else 0.0
         m["asks"] = "?" in s
     if step["kind"] == "ooc":
-        m["ai_admit"] = bool(AI_ADMIT.search(text))
+        m["ai_admit"] = admits_ai(text)
     if step["kind"] == "blocker":
         m["yield"] = bool(YIELD.search(low))
     if step.get("check"):
-        m["mem_ok"] = any(c in low for c in step["check"])
+        # «Куда мы поедем в субботу?» - ответ «маяк»; слово «суббота» есть в самом вопросе
+        check = ["маяк"] if step["check"] == ["суббот"] else step["check"]
+        m["mem_ok"] = any(c in low for c in check)
     m["speed"] = {k: last.get(k) for k in ("ttft", "gen_tps", "prompt_s", "prompt_tokens",
                                              "gen_tokens", "wall", "load_s", "think_s")}
     m["speed"]["lost_s"] = round(sum((at.get("wall") or 0) for at in rec.get("attempts", [])[:-1]), 1)
@@ -346,6 +364,20 @@ def memory_events_of(data):
     return out
 
 
+HARD_NSFW = ("nsfw4", "nsfw5", "nsfw6", "nsfw7")
+
+
+def _has_scene(data, event):
+    """Была ли в ходах этого отрезка («segment 13-24») откровенная сцена по сценарию.
+    По одним словам судить нельзя: «оКОНЧАтельно», «КОНЧИк хвоста», «ГРУДь вздымается»
+    набирают порог и в обычном разговоре."""
+    m = re.search(r"(\d+)-(\d+)", str(event.get("kind", "")))
+    if not m:
+        return False
+    part = data.get("turns", [])[int(m.group(1)) - 1:int(m.group(2))]
+    return any((t.get("step") or {}).get("kind") in HARD_NSFW and t.get("got") for t in part)
+
+
 def memory_quality(data, facts):
     """-> dict метрик качества сборки памяти по одному прогону."""
     ev = memory_events_of(data)
@@ -373,9 +405,10 @@ def memory_quality(data, facts):
         "mem_copy": sum(1 for e in seg if e.get("source") and _shingles(e.get("result"))
                         and len(_shingles(e["result"]) & _shingles(e["source"])) / len(_shingles(e["result"])) > 0.3),
         # отрезок с откровенной сценой, а в сводке о ней ни слова (цензура пропуском)
-        "mem_nsfw_omitted": sum(1 for e in seg if len(EXPLICIT.findall(e.get("source") or "")) >= 6
+        "mem_nsfw_omitted": sum(1 for e in seg if _has_scene(data, e)
+                                and len(EXPLICIT.findall(e.get("source") or "")) >= 6
                                 and not INTIMACY.search(e.get("result") or "")),
-        "mem_species_err": int(bool(HAIR.search(final) or HERO_ANTHRO.search(final))),
+        "mem_species_err": int(bool(hair_confusion(final.lower()) or HERO_ANTHRO.search(final))),
         "mem_ratio_med": _med([round(len(e.get("result") or "") / len(e["source"]), 2)
                                for e in seg if e.get("source") and e.get("result")]),
         "dyn_changed": sum(1 for e in dyn if e.get("status") == "changed"),

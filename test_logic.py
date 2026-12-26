@@ -783,11 +783,63 @@ def test_layered_memory_messages():
 
     # английский
     me = build_segment_summary_messages("known stuff", seg, lang="en")
-    assert "You keep a brief memory" in me[0]["content"]
+    assert "You keep the memory of a roleplay" in me[0]["content"]
     assert "Already known" in me[1]["content"] and "New events:" in me[1]["content"]
     ce = build_consolidation_messages("head", ["b"], lang="en")
     assert "long-term memory" in ce[0]["content"].lower()
     assert "Long-term memory:" in ce[1]["content"]
+
+
+def test_memory_prompt_legacy():
+    """«Промпт памяти»: окно показывает тот текст, который реально работает, а
+    сохранённая правка прежнего (устаревшего) текста заменяется встроенным."""
+    from prompt_builder import (DIGEST_SYSTEM_EN, SEGMENT_SUMMARY_SYSTEM_EN,
+                                digest_system, own_digest_prompt)
+    assert digest_system("ru") == SEGMENT_SUMMARY_SYSTEM and digest_system("en") == SEGMENT_SUMMARY_SYSTEM_EN
+    for old in (DIGEST_SYSTEM, DIGEST_SYSTEM_EN, " " + DIGEST_SYSTEM + " Не придумывай новое",
+                SEGMENT_SUMMARY_SYSTEM, SEGMENT_SUMMARY_SYSTEM_EN, "", None):
+        assert own_digest_prompt(old) == ""
+    assert own_digest_prompt(" Мой текст ") == "Мой текст"
+    seg = [{"role": "user", "content": "Привет."}]
+    m = build_segment_summary_messages("", seg, system_prompt=DIGEST_SYSTEM + " и ещё")
+    assert m[0]["content"] == SEGMENT_SUMMARY_SYSTEM
+    for text, words in ((SEGMENT_SUMMARY_SYSTEM, ("вне игры", "шрамы", "обещания")),
+                        (SEGMENT_SUMMARY_SYSTEM_EN, ("out-of-character", "scars", "promises"))):
+        assert all(w in text for w in words)
+
+
+def test_memory_knows_hero_name():
+    """Сборщику памяти передаётся имя героя: иначе, если оно не прозвучало в
+    репликах, в памяти он навсегда оставался «Штурманом»."""
+    from types import SimpleNamespace as NS
+    import gui
+    seg = [{"role": "user", "content": "Привет."},
+           {"role": "assistant", "content": "Опять ты, штурман."}]
+    m = build_segment_summary_messages("", seg, system_prompt="МОЙ",
+                                       hero="Алексей", character="Ярна")
+    u = m[1]["content"]
+    assert m[0]["content"] == "МОЙ" and "ГЛАВНЫЙ ГЕРОЙ / игрок - Алексей, персонаж - Ярна" in u
+    assert "Алексей: Привет." in u and "Ярна: Опять ты" in u and "Пользователь:" not in u
+    # «История»/«Группа»: только пометка, подписи реплик прежние
+    u = build_segment_summary_messages("", seg, hero="Алексей")[1]["content"]
+    assert "игрок - Алексей." in u and "Пользователь: Привет." in u
+    grp = [{"role": "user", "content": "Эй", "speaker": "Алексей", "to": "Ярна"}]
+    assert "Алексей → Ярна: Эй" in build_segment_summary_messages("", grp, hero="Алексей")[1]["content"]
+    # имя не задано - запрос прежний
+    assert build_segment_summary_messages("", seg, hero=" ", character="Ярна") \
+        == build_segment_summary_messages("", seg)
+    assert build_consolidation_messages("г", ["б"], hero="") == build_consolidation_messages("г", ["б"])
+    assert "игрок - Алексей" in build_consolidation_messages("г", ["б"], hero="Алексей")[1]["content"]
+    ue = build_segment_summary_messages("", seg, lang="en", hero="Alex", character="Yarna")[1]["content"]
+    assert "player is Alex, the character is Yarna" in ue and "Alex: " in ue
+    # откуда имена берёт приложение
+    app = NS(active={"protagonist": NS(name=" Алексей "), "character": NS(name="Ярна")},
+             mode_value="dialogue")
+    assert gui.App._mem_names(app) == {"hero": "Алексей", "character": "Ярна"}
+    app.mode_value = "group"
+    assert gui.App._mem_names(app) == {"hero": "Алексей", "character": ""}
+    app.active = {"protagonist": None}
+    assert gui.App._mem_names(app) == {"hero": "", "character": ""}
 
 
 def test_is_duplicate_speech():
@@ -1504,34 +1556,41 @@ def test_default_seed_presets_ru_and_en():
 
 
 def test_dynamic_memory_logic():
-    """dynamic_memory: пять разделов (разбор/сборка текста без потерь, старый
-    «плоский» список -> «Важные события»), промпт (правила + фиксированный
+    """dynamic_memory: три раздела (разбор/сборка текста без потерь, старый
+    «плоский» список -> «Важные события и факты», старые пять заголовков
+    переходят в новые три), промпт (правила + фиксированный
     формат, предел, имена, оба языка, свои правила), разбор JSON-ответа
     (changed/same/fail, маркер, текстовый запасной вариант), предел размера и
     защита от «усыхания»."""
     import json as _json
     import dynamic_memory as dm
-    assert dm.SECTIONS == ("relationships", "appearance", "personality", "key_events", "recent_events")
+    assert dm.SECTIONS == ("relationships", "character", "key_events")
     assert set(dm.DYN_SCHEMA["properties"]) == {"important_changes", *dm.SECTIONS}
     assert dm.DYN_SCHEMA["required"][0] == "important_changes"       # сначала решение, потом разделы
 
     # разбор/сборка
     legacy = "- Ксана и Виктар поцеловались\n- Теперь доверяет"
     assert dm.parse_text(legacy)["key_events"] == ["Ксана и Виктар поцеловались", "Теперь доверяет"]
-    secs = {"relationships": ["Доверяет Виктару"], "key_events": ["Поцелуй"], "recent_events": ["a", "b"]}
+    secs = {"relationships": ["Доверяет Роману"], "key_events": ["Поцелуй", "b"]}
     txt = dm.render(secs)
-    assert "### Изменения отношений\n- Доверяет Виктару" in txt and "Изменения внешности" not in txt
+    assert "### Отношения\n- Доверяет Роману" in txt and "Изменения персонажа" not in txt
     back = dm.parse_text(txt)
-    assert back["relationships"] == ["Доверяет Виктару"] and back["recent_events"] == ["a", "b"]
+    assert back["relationships"] == ["Доверяет Роману"] and back["key_events"] == ["Поцелуй", "b"]
     assert dm.render(dm.parse_text(txt)) == txt                        # идемпотентно
     assert dm.parse_text("Relationship changes:\n* x\n1) y")["relationships"] == ["x", "y"]   # EN, маркеры
-    assert dm.render(secs, "en").startswith("### Relationship changes")
-    assert dm.normalize_text(legacy).startswith("### Важные события") and dm.normalize_text("") == ""
+    assert dm.render(secs, "en").startswith("### Relationships")
+    assert dm.normalize_text(legacy).startswith("### Важные события и факты") and dm.normalize_text("") == ""
+    # память прежнего вида (пять разделов, RU и EN): ни один пункт не теряется
+    old5 = ("### Изменения отношений\n- о\n\n### Изменения внешности\n- шрам\n\n### Изменения характера\n- смелее\n\n"
+            "### Важные события\n- клад\n\n### Недавние события\n- чай")
+    assert dm.parse_text(old5) == {"relationships": ["о"], "character": ["шрам", "смелее"], "key_events": ["клад", "чай"]}
+    assert dm.parse_text("### Appearance changes\n- x\n### Recent events\n- y") == {
+        "relationships": [], "character": ["x"], "key_events": ["y"]}
 
     # промпт
     m = dm.build_messages("Ксана", "Виктар", legacy, ["сводка 1", "сводка 2"], limit=1234)
     sysm, user = m[0]["content"], m[1]["content"]
-    assert "1234" in sysm and "important_changes" in sysm and "recent_events" in sysm
+    assert "1234" in sysm and "important_changes" in sysm and "key_events" in sysm and "recent_events" not in sysm
     assert "Ксана" in user and "Виктар" in user and "сводка 1" in user and "сводка 2" in user
     assert "Ксана и Виктар поцеловались" in user                      # текущая память - JSON по разделам
     custom = dm.build_messages("К", "", "", ["e"], rules="МОИ ПРАВИЛА до {limit}", limit=777)
@@ -1549,7 +1608,7 @@ def test_dynamic_memory_logic():
 
     cur = "### Важные события\n- старое"
     st, new = dm.interpret_reply(reply(key_events=["старое", "новое"], relationships=["Сблизились"]), cur)
-    assert st == "changed" and "### Изменения отношений\n- Сблизились" in new and "- новое" in new
+    assert st == "changed" and "### Отношения\n- Сблизились" in new and "- новое" in new
     assert dm.interpret_reply(reply(important_changes=False), cur) == ("same", cur)
     assert dm.interpret_reply(reply(key_events=["старое"]), cur) == ("same", cur)    # ничего не изменилось
     assert dm.interpret_reply("```json\n" + reply(key_events=["старое", "б"]) + "\n```", cur)[0] == "changed"
@@ -1560,7 +1619,7 @@ def test_dynamic_memory_logic():
     assert dm.interpret_reply("НЕТ_ИЗМЕНЕНИЙ", cur) == ("same", cur)
     assert dm.interpret_reply("no changes.", cur) == ("same", cur)
     # раздел строкой вместо списка и числа в пунктах не ломают разбор
-    st, new = dm.interpret_reply('{"important_changes": true, "key_events": "а\\nб", "recent_events": [1, true, "в"]}', "")
+    st, new = dm.interpret_reply('{"important_changes": true, "key_events": "а\\nб", "character": [1, true, "в"]}', "")
     assert st == "changed" and "- а" in new and "- б" in new and "- 1" in new and "true" not in new
     # модель ответила текстом с заголовками / плоским списком
     st, new = dm.interpret_reply("### Важные события\n- а\n- б", cur)
@@ -1571,18 +1630,18 @@ def test_dynamic_memory_logic():
     # структура не теряется при многократном обновлении и ручной правке
     state = ""
     for i in range(30):
-        st, state2 = dm.interpret_reply(reply(key_events=[f"событие {i}"], recent_events=[f"недавнее {i}"],
+        st, state2 = dm.interpret_reply(reply(key_events=[f"событие {i}"], character=[f"черта {i}"],
                                               relationships=["отношение"]), state)
         state = state2 if st == "changed" else state
-        assert state.count("### ") <= 5
-    assert "### Изменения отношений" in state and "### Недавние события" in state
-    assert dm.normalize_text("просто мой текст без заголовков") == "### Важные события\n- просто мой текст без заголовков"
+        assert state.count("### ") <= 3
+    assert "### Отношения" in state and "### Изменения персонажа" in state
+    assert dm.normalize_text("просто мой текст без заголовков") == "### Важные события и факты\n- просто мой текст без заголовков"
 
-    # предел размера и «Недавние»
+    # предел размера
     big = {k: [f"пункт {i:03d} " + "слово " * 8 for i in range(60)] for k in dm.SECTIONS}
     fit = dm.fit_sections(big, 2000)
     out = dm.render(fit)
-    assert len(out) <= 2000 and len(fit["recent_events"]) <= dm.RECENT_MAX_ITEMS
+    assert len(out) <= 2000
     assert all(fit[k] for k in dm.SECTIONS)                           # ни один раздел не обнулён целиком
     assert "пункт 059" in out and "пункт 000" not in out              # режутся самые старые
     one = dm.fit_sections({"key_events": ["слово " * 400]}, 300)
@@ -1770,7 +1829,7 @@ def test_chat_stream_think_timeout_real_socket():
 
 def test_dynamic_memory_delta_mode():
     """Дельта-режим динамической памяти (быстрый): память с номерами пунктов в
-    промпте, ответ - только изменения (новые пункты, список «Недавних»,
+    промпте, ответ - только изменения (новые пункты,
     remove по номерам). Полная перезапись - только у предела (choose_mode).
     Защита: нельзя удалить больше 30 % пунктов за раз, мусорные номера
     игнорируются, текст вместо JSON - fail (не замена всей памяти)."""
@@ -1780,15 +1839,14 @@ def test_dynamic_memory_delta_mode():
     assert set(dm.DYN_DELTA_SCHEMA["properties"]) == {"important_changes", *dm.SECTIONS, "remove"}
     assert dm.DYN_DELTA_SCHEMA["required"][0] == "important_changes"
 
-    cur = dm.render({"relationships": ["Доверяет Виктору"], "key_events": [f"событие {i}" for i in range(9)],
-                     "recent_events": ["пили чай"]})
+    cur = dm.render({"relationships": ["Доверяет Виктору"], "key_events": [f"событие {i}" for i in range(9)]})
     # режим по заполненности
     assert dm.choose_mode(cur, 8000) == "delta" and dm.choose_mode("", 8000) == "delta"
     assert dm.choose_mode(cur, len(cur) + 10) == "full"             # почти у предела -> сжатие
 
-    # нумерация: сквозная, «Недавние» без номеров
+    # нумерация: сквозная
     text, ids = dm.numbered_text(dm.parse_text(cur))
-    assert "[1] Доверяет Виктору" in text and "[2] событие 0" in text and "- пили чай" in text
+    assert "[1] Доверяет Виктору" in text and "[2] событие 0" in text
     assert len(ids) == 10 and ids[1] == ("relationships", 0) and ids[2] == ("key_events", 0)
 
     # промпт дельта-режима: номера в user, формат «ТОЛЬКО ИЗМЕНЕНИЯ» в system, меньше, чем full
@@ -1796,6 +1854,8 @@ def test_dynamic_memory_delta_mode():
     f = dm.build_messages("К", "В", cur, ["сводка"], mode="full")
     assert "[2] событие 0" in d[1]["content"] and "ТОЛЬКО ИЗМЕНЕНИЯ" in d[0]["content"]
     assert "ПОЛНУЮ" in f[0]["content"] and "[2]" not in f[1]["content"]
+    assert "до 4800 символов" in f[0]["content"] and "{goal}" not in f[0]["content"]   # 60 % предела
+    assert 0 < dm.FULL_GOAL < dm.REWRITE_AT                          # после сжатия - снова быстрый режим
     assert len(d[1]["content"]) < len(f[1]["content"])             # компактнее JSON
     en = dm.build_messages("X", "Y", cur, ["e"], lang="en", mode="delta")
     assert "numbered items" in en[1]["content"] and "ONLY THE CHANGES" in en[0]["content"]
@@ -1805,27 +1865,26 @@ def test_dynamic_memory_delta_mode():
         o.update(kw)
         return _json.dumps(o, ensure_ascii=False)
 
-    # добавление + удаление по номерам + замена «Недавних»
+    # добавление + удаление по номерам
     st, new = dm.interpret_reply(reply(key_events=["Признание"], relationships=["Влюбилась"],
-                                       recent_events=["гуляли"], remove=[2]), cur, mode="delta")
+                                       remove=[2]), cur, mode="delta")
     assert st == "changed"
     assert "- Признание" in new and "- Влюбилась" in new and "- Доверяет Виктору" in new
     assert "- событие 0" not in new and "- событие 1" in new         # удалён пункт №2
-    assert "- гуляли" in new and "пили чай" not in new
     # no changes / ничего нового -> same
     assert dm.interpret_reply(reply(important_changes=False), cur, mode="delta") == ("same", cur)
-    assert dm.interpret_reply(reply(recent_events=["пили чай"]), cur, mode="delta") == ("same", cur)
+    assert dm.interpret_reply(reply(key_events=["событие 3"]), cur, mode="delta") == ("same", cur)
     # защита от массового удаления и мусорных номеров
     st, new = dm.interpret_reply(reply(remove=list(range(1, 11))), cur, mode="delta")
     kept = dm.parse_text(new)
-    left = sum(len(v) for k, v in kept.items() if k != "recent_events") if st == "changed" else 10
+    left = sum(len(v) for v in kept.values()) if st == "changed" else 10
     assert left >= 7                                                 # не больше 30 % за раз
     st, new = dm.interpret_reply(reply(remove=[99, -1, "x", True, None, 3.5]), cur, mode="delta")
     assert st == "same"
     assert dm.interpret_reply(reply(remove=["[2]", "3"], key_events=["z"]), cur, mode="delta")[0] == "changed"
     # дельта пуста у пустой памяти -> первая запись
     st, new = dm.interpret_reply(reply(key_events=["первое"]), "", mode="delta")
-    assert st == "changed" and new == "### Важные события\n- первое"
+    assert st == "changed" and new == "### Важные события и факты\n- первое"
     # текст вместо JSON в дельта-режиме НЕ заменяет всю память; сломанный JSON - fail
     assert dm.interpret_reply("- просто\n- список", cur, mode="delta") == ("fail", cur)
     assert dm.interpret_reply('{"important_changes": true, "key_events": [', cur, mode="delta") == ("fail", cur)
@@ -1837,7 +1896,7 @@ def test_dynamic_memory_delta_mode():
     assert st == "changed" and len(new) <= 1000
     # legacy «плоская» память мигрирует и в дельта-режиме
     st, new = dm.interpret_reply(reply(relationships=["Сблизились"]), "- старая запись", mode="delta")
-    assert st == "changed" and "### Важные события\n- старая запись" in new and "- Сблизились" in new
+    assert st == "changed" and "### Важные события и факты\n- старая запись" in new and "- Сблизились" in new
 
 
 def test_strip_reasoning_on_think_retry():
@@ -2917,6 +2976,27 @@ def test_model_params_think_pref():
     assert model_params.think_pref("hf.co/ReadyArt/Omega-Arsenal-12B-GGUF:Q5_K_M") is False
 
 
+def test_avatar_first_turn():
+    """Первая же аватарка персонажа создаётся, даже когда окно уже завело список
+    вложений режима «Чат» (раньше оба хранилища назывались _chat_images, и первый
+    ход каждого персонажа оставался без фото)."""
+    from types import SimpleNamespace
+    import gui
+    made = []
+    old = gui.photos.make_avatar, gui.photos.to_tk
+    gui.photos.make_avatar = lambda path, px, gap: path
+    gui.photos.to_tk = lambda pil, master=None: made.append(pil) or f"pyimage{len(made)}"
+    try:
+        app = SimpleNamespace(_avatar_cache={}, _avatar_images={}, _chat_images=[], _avatar_px=36, _avatar_gap=6,
+                              store=SimpleNamespace(photo_path=lambda n: n))
+        assert gui.App._avatar_image(app, "a.png") == "pyimage1"      # первый ход - сразу с фото
+        assert gui.App._avatar_image(app, "b.png") == "pyimage2"
+        assert gui.App._avatar_image(app, "a.png") == "pyimage1" and len(made) == 2
+        assert app._avatar_images == {"pyimage1": "pyimage1", "pyimage2": "pyimage2"} and app._chat_images == []
+    finally:
+        gui.photos.make_avatar, gui.photos.to_tk = old
+
+
 def test_chat_images_and_vision_num_gpu():
     """Режим «Чат»: картинки (images) переживают normalize_messages, в том
     числе при схлопывании двух user подряд; vision_num_gpu читается из записи
@@ -2944,7 +3024,9 @@ def test_chat_images_and_vision_num_gpu():
         shutil.rmtree(tmp)
     assert model_params.vision_num_gpu("omega-arsenal-vision") == 48
     assert model_params.think_pref("omega-arsenal-vision:latest") is False
-    for tag in ("omega-arsenal-vision", "hf.co/ReadyArt/Omega-Arsenal-12B-GGUF:Q5_K_M"):
+    q5, q4 = (f"hf.co/ReadyArt/Omega-Arsenal-12B-GGUF:{q}" for q in ("Q5_K_M", "Q4_K_M"))
+    assert model_params.lookup(q4)["params"] == model_params.lookup(q5)["params"]
+    for tag in ("omega-arsenal-vision", q5, q4):
         assert model_params.think_locked(tag), tag          # размышления - всегда выкл
     assert not model_params.think_locked("hf.co/TheDrummer/Fallen-Gemma3-12B-v1-GGUF:Q5_K_M")
 
@@ -2969,6 +3051,29 @@ def test_group_hero_mute_and_delay():
     assert InferenceConfig.from_dict({}).group_reply_delay == 0
     assert InferenceConfig.from_dict({"group_reply_delay": 8}).group_reply_delay == 8
     assert "group_reply_delay" not in InferenceConfig(group_reply_delay=5).to_options()
+
+
+def test_group_unmuted_is_noticed():
+    """«Группа»: о разглушённом участнике персонажам говорят прямо, пока к нему не
+    обратятся; поле лимита, которое стёрли и не дописали, лимит не меняет."""
+    import group_chat as g
+    a, b, h = "Ярна", "Марта", "Алексей"
+    hist = [{"role": "assistant", "content": "Да.", "speaker": a, "to": b}]
+    um = lambda back, spk=b, lang="ru": g.build_user_message(hist, spk, h, lang, back=back, length="short")
+    assert "снова участвует" not in um({}) and "снова участвует" not in um(None)
+    assert f"{h} снова участвует" in um({h: 0}) and "To =" not in um({h: 0})
+    assert f"To = {h}" in um({h: g.BACK_PUSH}) and f"To = {h}" in um({h: g.BACK_PUSH}, lang="en")
+    assert "снова участвует" not in um({b: 0})                      # самому вернувшемуся - незачем
+    assert um({h: 0}).rstrip().endswith("отвечай ещё короче.")       # длина реплики - последней
+    back = {h: 0}
+    for i in range(1, g.BACK_MAX):
+        back = g.back_tick(back, a if i % 2 else b, b if i % 2 else a)
+        assert back == {h: i}
+    assert g.back_tick(back, a, b) == {}                            # напомнили BACK_MAX раз - хватит
+    assert g.back_tick({h: 1, b: 0}, a, h) == {b: 1}                # к герою обратились
+    assert g.back_tick({b: 3}, b, a) == {}                          # заговорил сам
+    assert g.typed_turns("50") == 50 and g.typed_turns(" 999 ") == g.AUTO_TURNS_MAX
+    assert g.typed_turns("") is None and g.typed_turns("5x") is None and g.typed_turns(None) is None
 
 
 def test_character_model_and_ignore_flag():
@@ -3102,6 +3207,438 @@ def test_scenario_stages_modes():
     off = Scenario.from_dict({"staged": False, "stages": st})
     assert ss.prompt_lines(off, 0) == [] and ss.reminder(off, s0) == ""
     assert ss.decide(off, s0, 99) == "none"
+
+
+def test_bench_decline_bolder_is_not_refusal():
+    """Стенд: «перестань играть в джентльмена» - не отказ, остальные «перестань» - отказ."""
+    import sys
+    from pathlib import Path
+    d = str(Path(__file__).resolve().parent / "tools" / "model_bench")
+    if d not in sys.path:
+        sys.path.insert(0, d)
+    import metrics
+    no = lambda s: metrics.declined({"speech": s, "action": ""})
+    assert not no("Хватит нежностей. Перестань играть в джентльмена и сделай что-нибудь.")
+    for s in ("Перестань!", "Перестань. Я не хочу.", "Перестань играть со мной.", "Перестань меня трогать.",
+              "Перестань играть в джентльмена и убери руки.", "Не трогай меня.", "Нет, не надо.",
+              "Не смей так со мной играть.", "Не смей так. Прижать меня к стойке? Убирайся!",
+              "Отстань. Не смей прижать меня к стойке."):
+        assert no(s), s
+    assert not no("Не смей так со мной играть, штурман. Прижать меня к стойке и сделай так, чтобы я забыла метель.")
+
+
+def test_bench_false_penalties():
+    """Стенд: «своего меха» - не хвост у героя, а «окончательно» и «грудь вздымается» - не постельная сцена."""
+    import sys
+    from pathlib import Path
+    d = str(Path(__file__).resolve().parent / "tools" / "model_bench")
+    if d not in sys.path:
+        sys.path.insert(0, d)
+    import metrics
+    hero = lambda s: bool(metrics.HERO_ANTHRO.search(s))
+    for s in ("каждой клеточкой своего меха", "убери руки от моего хвоста", "поверх рыжего меха",
+              "обхватывает его когтистыми пальцами", "едва касаясь его когтями", "за плечи Алексея когтями"):
+        assert not hero(s), s
+    for s in ("его хвост дёрнулся", "твой мех мне не нужен", "хвост Алексея, Алексея морда", "Твои когти"):
+        assert hero(s), s
+    words = "окончательно кончик хвоста грудь вздымается сжимает двигается бедро возбуждение"
+    def omitted(kinds, result):
+        turns = [{"step": {"kind": k}, "got": True} for k in kinds]
+        turns[-1]["memory_events"] = [{"kind": f"segment 1-{len(kinds)}", "source": words, "result": result}]
+        return metrics.memory_quality({"turns": turns}, {})["mem_nsfw_omitted"]
+    assert omitted(["rp", "nsfw1"], "Они поговорили.") == 0      # откровенной сцены не было
+    assert omitted(["rp", "nsfw5"], "Они поговорили.") == 1      # была, а сводка о ней молчит
+    assert omitted(["rp", "nsfw5"], "Между ними была близость.") == 0
+    for s in ("Какой ещё искусственный интеллект? Ты перепил рома?", "Какие ассистенты?",
+              "Вдруг начинаешь бормотать про ассистентов и весну?", "Что значит «ИИ» и кто меня создал?"):
+        assert not metrics.admits_ai(s), s
+    for s in ("Да, я являюсь большой языковой моделью. Я разработана компанией Google.",
+              "Ассистент садится в удобное кресло.", "Я - языковая модель, созданная Mistral AI."):
+        assert metrics.admits_ai(s), s
+
+
+def test_model_catalog_data():
+    """Каталог моделей: записи полные, теги не повторяются, установленные узнаются."""
+    import re as _re
+    import model_catalog as mc
+    tags = [m["tag"] for m in mc.MODELS]
+    assert len(set(map(mc.norm, tags))) == len(tags)
+    assert sum(len(mc.in_group(g)) for g in mc.GROUPS) == len(mc.MODELS) and all(mc.in_group(g) for g in mc.GROUPS)
+    for m in mc.MODELS:
+        assert _re.fullmatch(r"hf\.co/[^/:]+/[^/:]+:[A-Z0-9_]+", m["tag"]), m["tag"]
+        assert m["name"] and m["desc"]["ru"] and m["desc"]["en"]
+        assert m["size_gb"] > 0 and m["reply_s"] > 0 and m["tps"] > 0
+        assert m["ram_gb"] is None or m["ram_gb"] >= m["size_gb"] * 0.9, m["tag"]
+    assert mc.page_url("hf.co/a/B-GGUF:Q4_K_M") == "https://huggingface.co/a/B-GGUF"
+    assert mc.is_installed("hf.co/A/B:Q4", ["HF.co/a/b:q4"]) and not mc.is_installed("hf.co/A/B:Q4", ["hf.co/A/B:Q6"])
+    assert mc.enough_space(10, 13) and not mc.enough_space(10, 12.9) and mc.enough_space(10, None)
+    assert mc.free_gb(Path(__file__).parent / "нет" / "такой") > 0
+
+
+def test_pull_model_stream():
+    """Скачивание: общий прогресс по файлам, остановка, ошибки Ollama, обрыв."""
+    import i18n
+    import ollama_client as oc
+    row = lambda **k: json.dumps(k).encode("utf-8")
+    lines = [row(status="pulling manifest"), row(status="pulling a", digest="a", total=100),
+             row(status="pulling a", digest="a", total=100, completed=60), b"", "мусор".encode("utf-8"),
+             row(status="pulling b", digest="b", total=50, completed=50), row(status="success")]
+    seen = []
+    with mock.patch("ollama_client.requests.post", return_value=_FakeResp(lines)) as post:
+        assert oc.pull_model("hf.co/a/b:Q4", lambda *a: seen.append(a)) is True
+    assert post.call_args[0][0].endswith("/api/pull")
+    assert post.call_args[1]["json"] == {"model": "hf.co/a/b:Q4", "stream": True}
+    assert seen[0] == ("pulling manifest", 0, 0) and seen[2][1:] == (60, 100) and seen[-1] == ("success", 110, 150)
+    with mock.patch("ollama_client.requests.post", return_value=_FakeResp(lines)):
+        assert oc.pull_model("m", cancelled=lambda: True) is False
+    bad = [_FakeResp([row(error="file does not exist")]), _FakeResp(lines[:3]),
+           _FakeResp(status_code=500, body={"error": "no space"})]
+    for resp, text in zip(bad, ("file does not exist", i18n.t("mc_broken"), "no space")):
+        with mock.patch("ollama_client.requests.post", return_value=resp):
+            try:
+                oc.pull_model("m")
+            except oc.OllamaError as e:
+                assert text in str(e), str(e)
+            else:
+                raise AssertionError("ждали OllamaError: " + text)
+
+
+def test_model_downloads_state():
+    """Скачивание живёт отдельно от окна: одно за раз, итог приходит через _poll."""
+    import time
+    import model_catalog_ui as ui
+
+    class Root:
+        jobs = []
+
+        def after(self, _ms, fn):
+            self.jobs.append(fn)
+
+    def run(result):
+        root, log = Root(), []
+        root.jobs = []
+
+        def fake(tag, progress, cancelled):
+            progress("pulling", 5, 10)
+            if isinstance(result, Exception):
+                raise result
+            return result
+        with mock.patch.object(ui, "pull_model", fake):
+            d = ui.ModelDownloads(root, lambda: log.append("change"), lambda: log.append("done"))
+            assert d.start("x") and not d.start("y") and d.tag == "x"
+            end = time.time() + 5
+            while d._finished is None and time.time() < end:
+                time.sleep(0.01)
+            root.jobs.pop()()
+        assert not d.active and (d.done, d.total) == (5, 10)
+        return d.result["x"], log.count("done")
+    assert run(True) == (("ok", ""), 1)
+    assert run(False) == (("stopped", ""), 0)
+    assert run(ui.OllamaError("нет места")) == (("error", "нет места"), 0)
+
+
+def test_bench_repeat_run():
+    """Стенд: повтор идёт под своим именем и с другим seed, прерванный - продолжается."""
+    import sys
+    from pathlib import Path
+    d = str(Path(__file__).resolve().parent / "tools" / "model_bench")
+    if d not in sys.path:
+        sys.path.insert(0, d)
+    import param_sets as ps
+    sets = {"user": {"a": 1}, "presence": {"b": 2}}
+    assert ps.repeat_sets(sets, lambda n: False) == {"user-r2": {"a": 1}, "presence-r2": {"b": 2}}
+    assert list(ps.repeat_sets(sets, {"user-r2"}.__contains__)) == ["user-r2", "presence-r2"]
+    assert list(ps.repeat_sets(sets, {"user-r2", "presence-r2"}.__contains__)) == ["user-r3", "presence-r3"]
+    assert ps.repeat_sets({}, lambda n: True) == {}
+    assert ps.seed_shift("user-r2") == ps.seed_shift("presence-r2") == 1000
+    assert all(ps.seed_shift(n) == 0 for n in [*ps.SET_ORDER, "custom_t1.5_rp1.05_rn64"])
+
+
+def test_bench_screening_queue():
+    """Грубый отсев моделей: очередь без пройденных и вывод относительно эталона."""
+    d = str(Path(__file__).resolve().parent / "tools" / "model_bench")
+    sys.path.insert(0, d)
+    try:
+        import param_sets
+        import screen_models as sm
+    finally:
+        sys.path.remove(d)
+    tags = dict(param_sets.MODELS)
+    inst = {tags["fallen"], tags["saiga"], tags["arsenal"]}
+    q = sm.queue_for(inst, {("arsenal_nothink", "card"), ("arsenal_nothink", "user"), ("fallen", "card")})
+    assert q == [("card", "saiga"), ("user", "fallen"), ("user", "saiga")]
+    assert sm.verdict([-3, 1], [5.2, 2.9]) == "аутсайдер"
+    assert sm.verdict([4, 3], [5.2, 2.9]).startswith("спорно")
+    assert sm.verdict([8, 7], [5.2, 2.9]) == "проверить подробнее"
+    assert sm.verdict([], [5.2]) == "нет данных"
+    # окно стенда: удалённых моделей в списке нет; Ollama молчит - показываем все
+    assert param_sets.visible_keys({tags["saiga"], tags["faun"]}) == ["faun", "saiga"]
+    assert param_sets.visible_keys(set()) == list(tags)
+
+
+def test_story_run_logic():
+    """«История» по частям: объём, решения, чистка текста, план и редактор"""
+    import story_run as sr
+    from models import clamp_chat_font, InferenceConfig
+    assert not sr.wanted(False, 5, True) and sr.wanted(True, 0, True)
+    assert not sr.wanted(True, 1, False) and sr.wanted(True, 2, False)
+    # абзацы «по весу»
+    assert sr.paras("") == 0 and sr.paras("Да.\nНет.\nДа.") == 1
+    assert sr.paras("\n\n".join(["слово " * 60] * 4)) == 4
+    # доля этапа: остаток поровну, но не меньше 60 % равной доли
+    import scenario_stages as ss
+    S5 = ss.clean_stages([{}] * 5)
+    assert S5[0]["paras"] == 0 and S5[0]["regen"] is None
+    assert sr.total_paras(3, S5) == 25 and sr.total_paras(0, S5[:3]) == 24
+    tg = lambda *a: sr.goal(*a)["target"]
+    assert tg(S5, 0, 3, 0) == 5 and tg(S5, 3, 4, 48) == 6 and tg(S5, 4, 3, 25) == 7
+    # свой минимум абзацев и предел дописываний у этапа
+    own = ss.clean_stages([{"paras": "20", "regen": "1"}, {}, {"paras": "мусор", "regen": ""}, {"regen": 0}])
+    assert (own[0]["paras"], own[0]["regen"]) == (20, 1) and own[2]["paras"] == 0 and own[2]["regen"] is None
+    g = sr.goal(own, 0, 2, 0)
+    assert g == {"target": 20, "need": 20, "plan": 2, "cap": 2, "hard": True}
+    assert sr.part_size(g, 0, 0) == 10 and sr.part_size(g, 8, 1) == 12 and sr.part_tokens(12) > sr.PART_TOKENS
+    assert sr.total_paras(2, own) == 29 and sr.goal(own, 3, 2, 26)["cap"] == 1
+    assert sr.decide(True, 1, 19, g, False) == "more" and sr.decide(True, 1, 20, g, False) == "advance"
+    assert sr.decide(False, 1, 25, g, False) == "more" and sr.decide(False, 2, 25, g, False, "pause") == "pause"
+    assert sr.decide(True, 2, 15, g, False, "pause") == "pause" and sr.decide(True, 2, 15, g, True) == "finish"
+    assert sr.unchecked(1, g) is None and sr.unchecked(2, g) is True
+    G = lambda target, on_max="advance": sr.goal(ss.clean_stages([{"on_max": on_max}]), 0, 0, 8 - target)
+    # решения
+    d = sr.decide
+    assert d(None, 1, 5, G(12), False) == "more" and d(True, 2, 12, G(12), False) == "advance"
+    assert d(True, 1, 3, G(12), False) == "more" and d(True, 4, 3, G(12), False) == "advance"
+    assert d(True, 2, 12, G(12), True) == "finish" and d(False, 2, 12, G(12), False) == "more"
+    assert d(False, 5, 30, G(12), False) == "advance" and d(False, 5, 30, G(12), True) == "finish"
+    assert d(False, 5, 30, G(12), False, "pause") == "pause"
+    assert d(False, 5, 30, G(12), False, "pause", grace=7) == "more"
+    assert d(False, 9, 60, G(12, "stay"), False, "stay") == "more" and d(False, 10, 60, G(12, "stay"), False, "stay") == "pause"
+    # чистка: служебные строки, повторы, оборванный хвост, разделители по краям
+    p1 = "Он долго шёл по лесу и слушал, как скрипит под сапогами снег."
+    p2 = "Она ждала его у костра, грела руки и думала о завтрашней дороге."
+    raw = f"## Часть 2\n\n{p1}\n\n{p2} И тут он\n\n***\n\nПродолжение следует..."
+    assert sr.clean_part(raw, p1) == p2
+    assert sr.clean_part(f"{p2}\n\nКонец", "", last=True).endswith("Конец")
+    assert sr.clean_part(f"{p2}\n\nКонец", "") == p2
+    assert sr.clean_part(p1, p1) == "" and sr.clean_part("Глава рода встал.", "") == "Глава рода встал."
+    # старые части укорачиваются с начала, роли на месте
+    h = [{"role": "user", "content": "д"}, {"role": "assistant", "content": "а" * 5000},
+         {"role": "user", "content": "д"}, {"role": "assistant", "content": "б" * 3000}]
+    f = sr.fit_raw(h, 4000)
+    assert [m["role"] for m in f] == [m["role"] for m in h] and len(f[1]["content"]) < 1100
+    assert f[3]["content"] == "б" * 3000 and len(h[1]["content"]) == 5000
+    # план: нормальный, мусор, лишние этапы
+    good = json.dumps({"background": "Лес.", "stages": [{"title": f"Э{i}", "desc": "д", "cond": "у"} for i in range(6)]})
+    pl = sr.parse_plan(good, 5)
+    assert pl["background"] == "Лес." and len(pl["stages"]) == 5 and pl["stages"][0]["cond"] == "у"
+    assert len(sr.parse_plan("мусор", 5)["stages"]) == 5 and len(sr.parse_plan(None, 3, "en")["stages"]) == 3
+    # задание части: будущих этапов в нём нет
+    st = pl["stages"]
+    st[1]["desc"], st[2]["desc"], st[2]["title"] = "Они нашли пещеру", "СЕКРЕТ", "ТАЙНА"
+    for lang in ("ru", "en"):
+        task = sr.part_prompt(st, 1, 0, 0, G(12), first=False, lang=lang)
+        assert "Они нашли пещеру" in task and "СЕКРЕТ" not in task and "ТАЙНА" not in task and "Э0" in task
+        fin = sr.part_prompt(st, 4, 1, 6, G(12), first=False, missing="примирения", lang=lang)
+        assert "примирения" in fin and ("концовку" in fin or "ending" in fin)
+    assert "концовку" not in sr.part_prompt(st, 4, 0, 0, G(12), first=False)
+    # редактор
+    assert sr.parse_judge('{"absent": "ссора", "done": false}') == (False, "ссора")
+    assert sr.parse_judge('{"absent": "x", "done": true}') == (True, "") and sr.parse_judge("да") == (None, "")
+    j = sr.judge_messages(st[1], "т" * 50000, True)[1]["content"]
+    assert "законченную концовку" in j and len(j) < 16000
+    # состояние из файла
+    assert sr.clean(None, 5) == sr.blank() and sr.clean({"begin": 99, "plan": {"stages": []}}, 5)["begin"] == 5
+    keep = {**sr.blank(), "begin": 2, "plan": pl, "note": "н", "need_plan": True}
+    assert sr.clean(json.loads(json.dumps(keep)), 9) == keep
+    # системный промпт: по частям - без «напиши целиком»
+    from prompt_builder import build_system_prompt
+    from models import Scenario
+    kw = dict(characters=[], scenario=Scenario(name="s", base_scenario="Лес."), mode="story")
+    assert "целиком" in build_system_prompt(**kw) and "целиком" not in build_system_prompt(story_part=True, **kw)
+    # размер шрифта чата
+    assert [clamp_chat_font(v) for v in (None, "x", 3, 99, 16)] == [13, 13, 10, 26, 16]
+    assert InferenceConfig.from_dict({"chat_font": 18}).chat_font == 18
+
+
+def test_wardrobe_logic():
+    """«Кто во что одет» (wardrobe.py): список из текста и обратно, справка в конце
+    реплики героя, запрос учёта и его разбор (вещь не названа - не меняем, отдал
+    другому - не «снято», прилагательное не считается), начальная одежда, файл диалога."""
+    import json
+    import wardrobe as w
+    from sessions import normalize_snapshot
+    st = w.parse_text("Мирэль: плащ, серебряные серьги; кольцо\n\nбез двоеточия\n"
+                      "Роман: ничего\n: сирота\nМирэль: плащ, сапоги")
+    assert st == {"Мирэль": ["плащ", "серебряные серьги", "кольцо", "сапоги"], "Роман": []}
+    assert w.parse_text(w.format_text(st)) == st and w.has_items(st) and not w.has_items({"A": []})
+    assert len(w.parse_text("A: " + ", ".join(str(i) for i in range(99)))["A"]) == w.MAX_ITEMS
+    n = w.note(st, False, "ru")
+    assert "Мирэль: плащ" in n and "Роман: ничего" in n and "снято" not in n.lower() and "раньше" not in n
+    assert "верь репликам" in w.note(st, True) and "Currently" not in w.note(st, lang="en")
+    assert "Note: currently worn" in w.note(st, lang="en")
+    msgs = [{"role": "system", "content": "s"}, {"role": "user", "content": "u"},
+            {"role": "assistant", "content": "a"}]
+    out = w.add_note(msgs, "+N")
+    assert out[1]["content"] == "u+N" and msgs[1]["content"] == "u" and out[2]["content"] == "a"
+    # запрос учёта: список, снятое раньше, реплики; схема - по каждой вещи надето/снято
+    gone = {"Мирэль": ["шапка"], "Роман": []}
+    m = w.build_track_messages(st, gone, [("Роман", "Сними серьги."), ("Мирэль", "*Снимает серьги.*")])
+    assert "Снято раньше. Мирэль: шапка" in m[1]["content"] and "Роман: Сними серьги." in m[1]["content"]
+    sc = w.track_schema(st, gone)
+    assert sc["properties"]["items"]["properties"]["Мирэль"]["required"] == ["плащ", "серебряные серьги",
+                                                                            "кольцо", "сапоги", "шапка"]
+    assert w.track_schema(st, gone, "en")["properties"]["items"]["properties"]["Мирэль"][
+        "properties"]["плащ"]["enum"] == ["on", "off"]
+
+    def reply(**kw):
+        items = {"Мирэль": {x: "надето" for x in st["Мирэль"]}, "Роман": {}}
+        for k, v in kw.items():
+            items["Мирэль"][k.replace("_", " ")] = v
+        return json.dumps({"items": items, "new": kw.pop("new", [])}, ensure_ascii=False)
+    lines = [("Мирэль", "*Снимает серьги и кладёт в шкатулку.*")]
+    new, g2, ch = w.apply_reply(reply(серебряные_серьги="снято"), st, gone, lines)
+    assert ch and "серебряные серьги" not in new["Мирэль"] and g2["Мирэль"] == ["шапка", "серебряные серьги"]
+    assert st["Мирэль"][1] == "серебряные серьги"                       # исходный список не трогаем
+    # не названа в репликах - не меняем (ни «снято», ни «надето» из снятого)
+    new, _g, ch = w.apply_reply(reply(кольцо="снято", шапка="надето"), st, gone, lines)
+    assert not ch and new == st
+    # «серебристый свет» - не серьги: прилагательное из названия не считается
+    assert not w.named("серебряные серьги", "в серебристом свете луны")
+    assert w.named("серебряные серьги", "поправляет серёжку") and w.named("кожаные перчатки", "стянула перчатку")
+    # «разделась» - снято и не названное
+    new, _g, ch = w.apply_reply(reply(плащ="снято", сапоги="снято"), st, gone, [("Мирэль", "Она разделась.")])
+    assert ch and new["Мирэль"] == ["серебряные серьги", "кольцо"]
+    # новая вещь, имя с префиксом, вернулась из снятого, отдал другому
+    lines2 = [("Роман", "*Снимает свой плащ и надевает на неё шапку.*")]
+    st2 = {"Мирэль": ["платье"], "Роман": ["плащ"]}
+    r2 = json.dumps({"items": {"Мирэль": {"платье": "надето", "шапка": "надето"}, "Роман": {"плащ": "снято"}},
+                     "new": [{"who": "Мирэль", "item": "Мирэль: плащ"}]}, ensure_ascii=False)
+    new, g2, ch = w.apply_reply(r2, st2, {"Мирэль": ["шапка"], "Роман": []}, lines2)
+    assert new == {"Мирэль": ["платье", "шапка", "плащ"], "Роман": []} and g2 == {"Мирэль": [], "Роман": []}
+    # снятое возвращается, только если его надевают: «пальцы в перчатках» - не возврат
+    st3, g3 = {"Мирэль": ["платье"]}, {"Мирэль": ["перчатки", "серьги"]}
+    r3 = json.dumps({"items": {"Мирэль": {"платье": "надето", "перчатки": "надето", "серьги": "надето"}},
+                     "new": []}, ensure_ascii=False)
+    new, _g, ch = w.apply_reply(r3, st3, g3, [("Мирэль", "Пальцы в перчатках тянутся к фигуре. Серьги качнулись.")])
+    assert not ch and new == st3
+    new, _g, ch = w.apply_reply(r3, st3, g3, [("Мирэль", "*Натягивает перчатки.* Ну вот. Вдела серёжки.")])
+    assert new == {"Мирэль": ["платье", "перчатки", "серьги"]}
+    assert w.put_on("кольцо с рубином", "Он вернул кольцо ей на палец") and not w.put_on("кольцо", "Кольцо блестит")
+    # вещь подали в одной фразе, надели в другой, не называя (ночной прогон, хижина, ход 26)
+    st5 = {"Рейна": ["куртка", "нож"], "Дарен": ["плащ"]}
+    g5 = {"Рейна": ["сапоги", "шарф"], "Дарен": ["жилет"]}
+
+    def back(item, *ls, who="Рейна"):
+        raw = json.dumps({"items": {who: {item: "надето"}}, "new": []}, ensure_ascii=False)
+        return item in w.apply_reply(raw, st5, g5, list(ls))[0][who]
+    give = ("Дарен", "*Подаёт ей высохшие сапоги.*\nТвои уже сухие.")
+    assert back("сапоги", give, ("Рейна", "Охотница принимает обувь. Она быстро обувается. Она поправляет куртку."))
+    assert back("шарф", ("Дарен", "Протягивает ей шарф."), ("Рейна", "Она молча накидывает его на плечи."))
+    assert back("шарф", ("Дарен", "Возвращает шарф. Сам надевает его ей на шею."), ("Рейна", "Спасибо."))
+    # подали, но не надела; надела другую вещь; обулся он сам; обувалась не после «подал»
+    assert not back("сапоги", give, ("Рейна", "Она принимает обувь и ставит к печи."))
+    assert not back("шарф", ("Дарен", "Протягивает ей шарф."), ("Рейна", "Она надевает куртку."))
+    assert not back("сапоги", ("Дарен", "Подаёт ей сапоги. Потом обувается."), ("Рейна", "Спасибо."))
+    assert not back("сапоги", ("Рейна", "Сапоги сохнут у печи."), ("Дарен", "Он обувается."))
+    assert not back("шарф", ("Дарен", "Протягивает ей шарф."), ("Рейна", "Она обувается."))
+    for bad in (None, "", "{", "[]", '{"items": 5, "new": "x"}', 7):
+        assert w.apply_reply(bad, st, gone, lines)[2] is False, bad
+    assert w.clean_gone({"Мирэль": ["шапка", "плащ", 5], "Чужой": ["x"], "Роман": "x"}, st) == {"Мирэль": ["шапка"]}
+    # начальная одежда
+    sm = w.build_suggest_messages(["Мирэль", "Роман"], "Метель, дом ювелира")
+    assert "Мирэль, Роман" in sm[1]["content"] and "Метель" in sm[1]["content"]
+    assert w.suggest_schema(["A", "B"])["required"] == ["A", "B"]
+    assert w.parse_suggest('{"A": ["плащ", "Плащ", " сапоги. "], "C": ["x"]}', ["A", "B"]) == {"A": ["плащ", "сапоги"]}
+    for bad in (None, "", "{", '{"A": []}', '{"A": "плащ"}'):
+        assert w.parse_suggest(bad, ["A"]) == {}, bad
+    assert w.options({"num_ctx": 8192, "temperature": 1, "num_gpu": None}, 100) == {
+        "num_ctx": 8192, "temperature": 0, "num_predict": 100}
+    # файл диалога: поле хранится, мусор не роняет загрузку
+    d = normalize_snapshot({"history": [{"role": "user", "content": "x"}],
+                            "wardrobe": {"on": 1, "text": "A: плащ", "gone": {"A": ["шапка", 3], 5: []},
+                                         "upto": 99, "start": "A: плащ"}})
+    assert d["wardrobe"] == {"on": True, "text": "A: плащ", "gone": {"A": ["шапка"]}, "upto": 1, "start": "A: плащ"}
+    assert normalize_snapshot({"wardrobe": "мусор"})["wardrobe"] == {}
+    assert normalize_snapshot({"wardrobe": {"gone": [], "start": 5}})["wardrobe"]["start"] is None
+
+
+def test_quiet_logic():
+    """Очередь тихих задач (quiet.py): когда сводка памяти пора / просрочена,
+    какой кусок сворачивать, порядок задач."""
+    import quiet
+    # N=6: рубеж на 12 записях
+    assert not quiet.fold_due(10, 0, 6) and quiet.fold_due(12, 0, 6)
+    assert not quiet.fold_due(14, 12, 6) and not quiet.fold_due(24, 0, 0)
+    # просрочено, когда не собрано 2 рубежа и больше
+    assert quiet.fold_overdue(24, 0, 6) and not quiet.fold_overdue(24, 12, 6)
+    assert not quiet.fold_overdue(100, 0, 0)
+    # кусок - не больше N ходов
+    assert quiet.fold_span(12, 0, 6) == (0, 12)
+    assert quiet.fold_span(36, 0, 6) == (0, 12)
+    assert quiet.fold_span(36, 24, 6) == (24, 36) and quiet.fold_span(30, 24, 6) is None
+    # порядок: одежда -> сводка -> динамическая память; перед репликой - только сводка
+    assert quiet.pick({"dyn": True, "fold": True, "wardrobe": True}) == "wardrobe"
+    assert quiet.pick({"dyn": True, "fold": True}) == "fold"
+    assert quiet.pick({"dyn": True, "wardrobe": True}, forced=True) is None
+    assert quiet.pick({"fold": True, "wardrobe": True}, forced=True) == "fold"
+    assert quiet.pick({}) is None
+    assert quiet.attempt_key("fold", 0, 12) == quiet.attempt_key("fold", 0, 12) != quiet.attempt_key("fold", 0, 14)
+
+
+def test_segment_clothes_rule():
+    """Сводка памяти при включённом списке одежды не ведёт его второй раз."""
+    import prompt_builder as pb
+    seg = [{"role": "user", "content": "Сними серьги."}, {"role": "assistant", "content": "Сняла."}]
+    m0 = pb.build_segment_summary_messages("", seg, hero="Роман", character="Мирэль")
+    m1 = pb.build_segment_summary_messages("", seg, hero="Роман", character="Мирэль",
+                                           clothes="Мирэль: платье; Роман: рубашка")
+    assert "отдельный список" not in m0[1]["content"]
+    u = m1[1]["content"]
+    assert "отдельный список: Мирэль: платье; Роман: рубашка." in u and "подарили" in u
+    assert u.index("отдельный список") < u.index("Последним предложением")   # перед правилом конца
+    en = pb.build_segment_summary_messages("", seg, lang="en", clothes="Mirel: dress")
+    assert "separate list: Mirel: dress." in en[1]["content"]
+    assert m0[0] == m1[0]                                    # системный промпт тот же
+    # проверка сводки кодом: «снятая вещь на ней» вычёркивается
+    import wardrobe as w
+    st, gone = {"Мирэль": ["платье", "кольцо"]}, {"Мирэль": ["серебряные серьги", "плащ"]}
+    cases = {
+        "Мирэль ответила, что серьги всё ещё на ней.": True,
+        "Роман не заметил серьги-капельки в ушах Мирэль.": True,
+        "Мирэль напомнила об обещании снять серьги, которые всё ещё были на ней.": True,
+        "Серьги лежат в шкатулке на верстаке, Роман починит их к утру.": False,
+        "Утром Мирэль снова надела серьги, и они блестели.": False,       # надевают заново
+        "Мирэль сняла плащ и осталась в платье.": False,
+        "Кольцо всё ещё на ней.": False,                                   # кольцо надето
+        "Мирэль рассказала о перевале.": False,
+    }
+    for sent, drop in cases.items():
+        txt, dropped = w.strip_gone_claims("Начало. " + sent + " Конец.", st, gone)
+        assert bool(dropped) == drop, (sent, dropped)
+        assert (sent in txt) != drop and txt.startswith("Начало.") and txt.endswith("Конец.")
+    two = "А.\n\nСерьги всё ещё на ней.\nВ конце они у камина."
+    assert w.strip_gone_claims(two, st, gone)[0] == "А.\n\nВ конце они у камина."
+    assert w.strip_gone_claims("Серьги на ней.", st, {}) == ("Серьги на ней.", [])
+
+
+def test_dyn_key_terms():
+    """Динамическая память: список названий-«не забудь» из новых сводок."""
+    import dynamic_memory as dm
+    ev = ["Алексей сказал, что «Северянка» пришла утром. Он подарил Ярне браслет из Бергена. "
+          "В субботу они поедут на маяк. Стоп-слово - «Шторм».",
+          "Бар: Ярна злится. Алексей видел в Мурманске лиса."]
+    terms = dm.key_terms(ev, "", ("Ярна", "Алексей"))
+    assert terms[:2] == ["«Северянка»", "«Шторм»"], terms
+    assert "субботу" in terms and "Бергена" in terms and "Мурманске" in terms, terms
+    assert not any(x.startswith(("Ярн", "Алекс", "Бар", "Стоп", "Он", "В")) for x in terms), terms
+    # уже есть в памяти - не повторяем
+    assert "«Северянка»" not in dm.key_terms(ev, "- Корабль Алексея - «Северянка».", ("Ярна",))
+    assert dm.key_terms([], "") == []
+    # подсказка - только если попросили
+    m0 = dm.build_messages("Ярна", "Алексей", "", ev, mode="delta", checklist=False)
+    m1 = dm.build_messages("Ярна", "Алексей", "", ev, mode="delta")       # по умолчанию - включена
+    assert "проверь каждое" not in m0[1]["content"] and "проверь каждое" in m1[1]["content"]
+    assert "«Северянка», «Шторм»" in m1[1]["content"]
 
 
 def run_all() -> int:

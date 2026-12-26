@@ -44,17 +44,20 @@ import time
 import traceback
 import tkinter as tk
 import tkinter.font as tkfont
-import webbrowser
 from tkinter import messagebox, filedialog
 
 import customtkinter as ctk
 
 import dynamic_memory
 import emotions
+import quiet
+import wardrobe
 import group_chat
 import copy
 import scenario_stages
+import story_run
 import i18n
+import model_catalog_ui
 import model_params
 import overlay
 import photos
@@ -62,7 +65,7 @@ from i18n import t
 import help_texts
 from blocks import BLOCK_SPECS, BLOCK_ORDER, CHAR_BLOCKS
 from inference_spec import INFERENCE_FIELDS
-from models import InferenceConfig, EMOTES_MODES
+from models import InferenceConfig, EMOTES_MODES, CHAT_FONT_DEFAULT, clamp_chat_font
 from storage import PresetStore
 from prompt_builder import (build_system_prompt, build_group_system_prompt, strip_reasoning,
                             build_segment_summary_messages,
@@ -72,9 +75,9 @@ from prompt_builder import (build_system_prompt, build_group_system_prompt, stri
                             is_duplicate_speech, find_repeat_loop,
                             STRUCTURED_DIALOGUE_SCHEMA,
                             memory_block, recent_start, MEM_KEEP_RAW_ENTRIES,
-                            digest_system,
-                            DIGEST_SYSTEM, DIGEST_SYSTEM_EN)
+                            digest_system, own_digest_prompt)
 from preset_ui import PresetManager, TextEditDialog
+from story_ui import StoryRunMixin
 from sessions import SessionStore, SessionError, normalize_snapshot
 from sessions_ui import SessionsDialog
 from ollama_client import (list_models, model_capabilities, chat_stream,
@@ -225,7 +228,7 @@ def STORY_SIZE_CHOICES():
     return i18n.story_size_choices(NONE_CHOICE)
 
 
-class App(ctk.CTk):
+class App(StoryRunMixin, ctk.CTk):
     def __init__(self):
         super().__init__()
         self.title("Ollama RP")
@@ -254,11 +257,15 @@ class App(ctk.CTk):
         self._stage = scenario_stages.blank_state()
         self._stage_token = 0              # номер запроса к «судье» (старые ответы - мимо)
         self._stage_conts = {}             # токен -> что делать после ответа судьи
+        # «История» по частям (story_run / story_ui)
+        self._story = story_run.blank()
+        self._sr = None
         self._last_req = {}                # модель -> (options, keep_alive) последнего запроса
         # «Группа»: временно заглушённые персонажи (block -> bool). Заглушённый
         # молчит и «отсутствует» в сцене: герой общается с оставшимся, автодиалог
         # недоступен; ничего не пишется ему в динамическую память
         self._group_muted = {b: False for b in (*CHAR_BLOCKS, "protagonist")}
+        self._group_back = {}              # недавно разглушённые: блок -> сколько реплик их не замечают
         self._group_right = "character2"   # чей эмотикон/фото справа: говоривший последним из 2-го и 3-го
         self._speaker_tag = None
         self._dyn_limit = dynamic_memory.DYN_MEMORY_LIMIT   # из Settings, обновляется при запуске запросов
@@ -288,11 +295,13 @@ class App(ctk.CTk):
         # Независимо от mem_head/digested_upto - те только для dialogue.
         self.story_recap = ""
         self.story_recap_upto = 0
+        self._story = story_run.blank()
         # Аватарки в чате (см. _begin_turn): кэш PhotoImage по (файл, размер) и
         # реестр имя-в-Tk -> PhotoImage (нужен, чтобы пересобрать чат со
         # всеми картинками при смене языка); _hang - идёт ход с аватаркой.
+        # Не путать с _chat_images - вложениями к сообщению режима «Чат».
         self._avatar_cache = {}
-        self._chat_images = {}
+        self._avatar_images = {}
         self._hang = False
         # Эмотиконы поверх интерфейса: сторона ("left"/"right") -> PhotoOverlay;
         # _emote_idx - какой по счёту эмотикон сейчас у блока (меняется на
@@ -310,8 +319,34 @@ class App(ctk.CTk):
         self._emo_seq = 0
         self._emo_latest = {}
         self._emo_thread = None
+        # «Кто во что одет» (wardrobe.py): _wd_gone - снятое раньше (нужно запросу
+        # учёта, на экране его нет), _wd_upto - до какой записи истории реплики уже
+        # учтены, _wd_start - список на момент первой реплики (вернётся после
+        # «Очистить»). Сам учёт - тихая задача (`_wd_job`, см. «тихие задачи»)
+        self._wd_gone = {}
+        self._wd_upto = 0
+        self._wd_start = None
+        self._wd_clothes = ""                    # копия _wd_mem_clothes для фоновых потоков
+        self._wd_mem_state = ({}, {})            # и (надето, снято) - для проверки сводки
+        self._wd_open = False
+        self._wd_suggesting = False
+        self._wd_last_suggest = ""
+        # очередь «тихих задач» (quiet.py): _q_thread - идущая задача, _q_stop -
+        # прервать её; _q_gen - «поколение» диалога (очистка / загрузка / правка
+        # памяти: ответ старого поколения не записывается); _q_cfg - настройки
+        # последнего хода; _q_forced - что сделать после сборки памяти ПЕРЕД
+        # репликой; _q_tried - ключи уже сделанных попыток (без бесконечных повторов)
+        self._q_thread = None
+        self._q_stop = threading.Event()
+        self._q_gen = 0
+        self._q_cfg = {}
+        self._q_forced = None
+        self._q_tried = set()
+        self._q_reply_ok = None
+        self._q_force_done = False
         self._emotes_mode = _saved.emotes_mode
         self._ignore_char_models = bool(_saved.ignore_char_models)
+        self._chat_fs = clamp_chat_font(_saved.chat_font)
         self._gallery_idx = {}
         self._gallery_owner = {}
         self._history_backup = []    # копия истории до «Сжать пример»
@@ -384,7 +419,7 @@ class App(ctk.CTk):
         (сцена, история чата, ввод, настройки, свёрнутые панели)."""
         self._rebuilding_ui = True
         self._overlay_hide_all()              # вернутся в _restore_ui -> _sync_side_tabs
-        for a in ("_about_win", "_help_win", "_faq_win", "_cheat_win"):
+        for a in ("_about_win", "_help_win", "_faq_win", "_cheat_win", "_models_win"):
             w = getattr(self, a, None)
             if w is not None and w.winfo_exists():
                 try:
@@ -419,6 +454,9 @@ class App(ctk.CTk):
             "story_size_idx": choices.index(cur_size) if cur_size in choices else 0,
             "dlg_details": self.dialogue_details_box.get("1.0", "end-1c"),
             "story_details": self.story_details_box.get("1.0", "end-1c"),
+            "story_parts": bool(self._story_parts_var.get()),
+            "wd_text": self._wd_text(),
+            "wd_on": bool(self._wd_on_var.get()),
             "act": self.act_box.get("1.0", "end-1c"),
             "reply": self.reply_box.get("1.0", "end-1c"),
             "story_input": self.story_input.get("1.0", "end-1c"),
@@ -467,6 +505,8 @@ class App(ctk.CTk):
         i = snap["story_size_idx"]
         self.story_size_var.set(choices[i] if 0 <= i < len(choices) else NONE_CHOICE)
 
+        self._story_parts_var.set(snap["story_parts"])
+
         # вкладка «Настройки» (числовые поля + digest_prompt + флаги панелей)
         self._load_inference_into_widgets(snap["inf"])
 
@@ -478,6 +518,8 @@ class App(ctk.CTk):
                          (self.chat_msg_box, "chat_msg")):
             if snap[key]:
                 box.insert("1.0", snap[key])
+        self._wd_set_text(snap["wd_text"])
+        self._wd_on_var.set(snap["wd_on"])
 
         # лента чата: переигрываем дамп (текст + теги: курсив действий, поля
         # абзаца + аватарки); нет дампа - как раньше, plain-текстом
@@ -762,8 +804,30 @@ class App(ctk.CTk):
         self._open_info_window("_faq_win", "faq")
 
     def _open_model_library(self):
-        """Открыть каталог моделей Ollama в браузере по умолчанию."""
-        webbrowser.open("https://ollama.com/library")
+        """Окно с проверенными моделями: описание, размер, скорость, скачивание
+        прямо в Ollama. Скачивание принадлежит приложению - окно можно закрыть."""
+        win = getattr(self, "_models_win", None)
+        if win is not None and win.winfo_exists():
+            win.reload()
+            win.lift()
+            win.focus_force()
+            return
+        if getattr(self, "_downloads", None) is None:
+            self._downloads = model_catalog_ui.ModelDownloads(
+                self, self._on_download_change, self._on_model_downloaded)
+        self._models_win = model_catalog_ui.ModelCatalogWindow(self, self._downloads)
+
+    def _on_download_change(self):
+        win = getattr(self, "_models_win", None)
+        if win is not None and win.winfo_exists():
+            win.refresh()
+
+    def _on_model_downloaded(self):
+        """Модель скачалась: показать её в списке (выбранная модель не меняется)."""
+        self._refresh_models()
+        win = getattr(self, "_models_win", None)
+        if win is not None and win.winfo_exists():
+            win.reload()
 
     def _open_cmd(self):
         """Открыть системную командную строку + окно-шпаргалку по Ollama."""
@@ -879,6 +943,37 @@ class App(ctk.CTk):
         self._mute_switches = {}
         self.block_rows = {b: self._make_selector_row(panel, b) for b in BLOCK_ORDER}
 
+        # --- «Кто во что одет» («Диалог», «Группа»): галка + сворачиваемый список ---
+        wsec = ctk.CTkFrame(panel, fg_color="transparent")
+        whead = ctk.CTkFrame(wsec, fg_color="transparent")
+        whead.pack(fill="x")
+        self._wd_on_var = tk.BooleanVar(value=False)
+        ctk.CTkCheckBox(whead, text=t("wd_track"), variable=self._wd_on_var).pack(side="left")
+        self._wd_toggle_btn = ctk.CTkButton(whead, text="", width=90,     # как «Настроить»
+                                            command=self._wd_toggle)
+        self._wd_toggle_btn.pack(side="right")
+        # «Следить за эмоциями» - настройка emote_emotions (хранится в Settings, как
+        # раньше: _build_settings_panel регистрирует эту галку в _inf_widgets), но
+        # стоит здесь, рядом с одеждой: обе - скрытые запросы после реплики персонажа.
+        self._emo_chk = ctk.CTkCheckBox(wsec, text=t("emo_track"))
+        if not overlay.AVAILABLE:
+            self._emo_chk.configure(state="disabled")      # не Windows / нет Pillow
+        self._emo_chk.pack(anchor="w", pady=(PAD_TIGHT, 0))
+        body = ctk.CTkFrame(wsec, fg_color="transparent")
+        # по полю на каждого человека на сцене (имя - подпись над полем)
+        self._wd_rows_frame = ctk.CTkFrame(body, fg_color="transparent")
+        self._wd_rows_frame.pack(fill="x", pady=(PAD_TIGHT, 0))
+        self._wd_rows = []                      # [(имя, рамка, поле)]
+        self._wd_empty_lbl = ctk.CTkLabel(self._wd_rows_frame, text=t("wd_no_names"), anchor="w",
+                                          text_color="gray")
+        self._wd_suggest_btn = ctk.CTkButton(body, text=t("wd_suggest"), command=self._wd_suggest)
+        self._wd_suggest_btn.pack(anchor="w", pady=(PAD_TIGHT, 0))
+        ctk.CTkLabel(body, text=t("wd_help"), anchor="w", justify="left", wraplength=380,
+                     text_color="gray", font=ctk.CTkFont(size=11)).pack(fill="x", pady=(PAD_TIGHT, 0))
+        self._wd_body = body
+        self.wardrobe_section = wsec
+        self._wd_render_open()
+
         # --- «Группа»: лимит реплик автодиалога ---
         gsec = ctk.CTkFrame(panel, fg_color="transparent")
         grow = ctk.CTkFrame(gsec, fg_color="transparent")
@@ -886,6 +981,9 @@ class App(ctk.CTk):
         ctk.CTkLabel(grow, text=t("group_turns_label"), anchor="w").pack(side="left")
         self._group_turns_var = tk.StringVar(
             value=str(getattr(self, "_group_turns_keep", group_chat.AUTO_TURNS_DEFAULT)))
+        self._group_turns_edited = 0.0          # когда поле правили (см. _group_apply_limit)
+        self._group_turns_var.trace_add(
+            "write", lambda *_a: setattr(self, "_group_turns_edited", time.monotonic()))
         ctk.CTkEntry(grow, width=70, textvariable=self._group_turns_var,
                      justify="center").pack(side="right")
         ctk.CTkLabel(gsec, text=t("group_turns_help"), anchor="w", justify="left",
@@ -915,10 +1013,15 @@ class App(ctk.CTk):
         self._group_delay_val_lbl = ctk.CTkLabel(drow, text="", anchor="e")
         self._group_delay_val_lbl.pack(side="right")
         self._group_delay_var = tk.IntVar(value=group_chat.REPLY_DELAY_DEFAULT)
-        ctk.CTkSlider(gsec, from_=0, to=group_chat.REPLY_DELAY_MAX,
-                      number_of_steps=group_chat.REPLY_DELAY_MAX,
-                      variable=self._group_delay_var,
-                      command=lambda _v: self._on_group_delay()).pack(fill="x", pady=(PAD_TIGHT, 0))
+        delay_slider = ctk.CTkSlider(gsec, from_=0, to=group_chat.REPLY_DELAY_MAX,
+                                     number_of_steps=group_chat.REPLY_DELAY_MAX,
+                                     variable=self._group_delay_var,
+                                     command=lambda _v: self._on_group_delay())
+        delay_slider.pack(fill="x", pady=(PAD_TIGHT, 0))
+        # Колесо мыши над ползунком крутит панель, а не значение: иначе при
+        # прокрутке настроек сцены ползунок, оказавшийся под курсором, менялся сам.
+        for sl in (self._group_len_slider, delay_slider):
+            sl._canvas.unbind("<MouseWheel>")
         ctk.CTkLabel(gsec, text=t("group_delay_help"), anchor="w", justify="left",
                      wraplength=380, text_color="gray",
                      font=ctk.CTkFont(size=11)).pack(fill="x", pady=(PAD_TIGHT, 0))
@@ -950,6 +1053,11 @@ class App(ctk.CTk):
             sec2, variable=self.story_size_var, values=STORY_SIZE_CHOICES(),
             dynamic_resizing=False)
         self.story_size_menu.pack(fill="x", pady=(PAD_TIGHT, 0))
+        # писать несколькими запросами, пока не пройдены все этапы (story_run)
+        self._story_parts_var = tk.BooleanVar(value=True)
+        ctk.CTkCheckBox(sec2, text=t("story_parts"), variable=self._story_parts_var,
+                        command=self._stage_refresh, checkbox_width=18,
+                        checkbox_height=18).pack(anchor="w", pady=(PAD_TIGHT, 0))
         self.story_params_section = sec2
 
         # режим Chat: сцены и памяти нет, эта вкладка не используется
@@ -988,6 +1096,7 @@ class App(ctk.CTk):
                                 + [self.story_char_section,
                                    self.story_params_section,
                                    self.group_params_section,
+                                   self.wardrobe_section,
                                    self._chat_note])
 
     def _autohide_scrollbar(self, sframe):
@@ -1083,7 +1192,9 @@ class App(ctk.CTk):
                 messagebox.showinfo(t("group_err_title"), t("group_err_hero_needs_two"))
                 return
             # цепочку не трогаем: следующая реплика уже пойдёт без обращений к герою
+            # (или с напоминанием, что он вернулся)
             self._group_muted[block] = want
+            self._group_mark_back(block, not want)
             self._refresh_active_label()
             if not self.generating:
                 self.gen_status.configure(text=t("st_group_hero_muted") if want else "")
@@ -1095,7 +1206,8 @@ class App(ctk.CTk):
                 "group_err_hero_muted_char" if left else "group_err_both_muted"))
             return
         self._group_muted[block] = want
-        if self._group_running():
+        self._group_mark_back(block, not want)
+        if want and self._group_running():
             self._group["pause"] = True       # цепочка остановится после текущей реплики
         r = self._group_roster()
         self._refresh_group_to_menu()
@@ -1109,6 +1221,22 @@ class App(ctk.CTk):
                 muted=obj.name if obj else "?", active=", ".join(r["active"])))
         elif not self.generating:
             self.gen_status.configure(text="")
+
+    def _group_mark_back(self, block, back: bool):
+        """Разглушили посреди разговора - напоминать об этом персонажам, пока к
+        участнику не обратятся (см. group_chat.back_text); заглушили - забыть."""
+        if back and self.history:
+            # -1: реплика, которая сейчас пишется, о возвращении ещё не знает
+            self._group_back[block] = -1 if self.generating else 0
+        else:
+            self._group_back.pop(block, None)
+
+    def _group_back_names(self, r) -> dict:
+        """{имя: счётчик} вернувшихся, кто сейчас в сцене."""
+        names = {b: n for b, n, _o in r["in_scene"]}
+        if not r["hero_muted"]:
+            names["protagonist"] = r["hero"]
+        return {names[b]: k for b, k in self._group_back.items() if b in names}
 
     def _group_blocks(self) -> list:
         """Слоты персонажей «Группы»: первые два - всегда, третий - если выбран."""
@@ -1187,6 +1315,9 @@ class App(ctk.CTk):
 
         self._inf_widgets = {}     # attr -> (kind, widget)
         for spec in INFERENCE_FIELDS:
+            if spec["attr"] == "emote_emotions":     # галка - на вкладке «Сцена», у одежды
+                self._inf_widgets["emote_emotions"] = ("bool", self._emo_chk)
+                continue
             lbl = ctk.CTkLabel(panel, text=i18n.inf_label(spec["attr"], spec["label"]),
                                anchor="w", justify="left", wraplength=WRAP + 20,
                                font=ctk.CTkFont(weight="bold"))
@@ -1550,6 +1681,7 @@ class App(ctk.CTk):
         dv = getattr(self, "_group_delay_var", None)
         kwargs["group_reply_delay"] = group_chat.clamp_reply_delay(dv.get() if dv is not None else None)
         kwargs["ui_language"] = getattr(self, "_ui_language", "ru")
+        kwargs["chat_font"] = getattr(self, "_chat_fs", CHAT_FONT_DEFAULT)
         iv = getattr(self, "_ignore_char_var", None)
         kwargs["ignore_char_models"] = bool(iv.get()) if iv is not None else \
             bool(getattr(self, "_ignore_char_models", False))
@@ -1580,7 +1712,7 @@ class App(ctk.CTk):
         # ui_state=False: только числовые поля Settings (кнопки «Optimal» /
         # «Очистить» не должны трогать промпт памяти и состояние панелей).
         if ui_state:
-            self._digest_prompt = cfg.digest_prompt or ""
+            self._digest_prompt = own_digest_prompt(cfg.digest_prompt)
             self._right_hidden = bool(cfg.right_panel_hidden)
             self._left_hidden = bool(cfg.left_panel_hidden)
             self._emotes_mode = cfg.emotes_mode
@@ -1691,12 +1823,13 @@ class App(ctk.CTk):
         if mode == "dialogue":
             rows = [self.block_rows["protagonist"], self.block_rows["character"],
                     self.block_rows["environment"], self.block_rows["scenario"],
-                    self.block_rows["system_config"]]
+                    self.block_rows["system_config"], self.wardrobe_section]
         elif mode == "group":
             rows = [self.block_rows["protagonist"], self.block_rows["character"],
                     self.block_rows["character2"], self.block_rows["character3"],
                     self.block_rows["environment"], self.block_rows["scenario"],
-                    self.block_rows["system_config"], self.group_params_section]
+                    self.block_rows["system_config"], self.wardrobe_section,
+                    self.group_params_section]
         elif mode == "story":
             rows = [self.block_rows["protagonist"], self.story_char_section,
                     self.block_rows["scenario"], self.block_rows["system_config"],
@@ -1830,8 +1963,14 @@ class App(ctk.CTk):
             mh, text="", corner_radius=6, fg_color=("gray75", "gray25"),
             font=ctk.CTkFont(size=12))
         self._mode_hint.grid(row=0, column=0, sticky="ew", padx=PAD_TIGHT)
+        # размер шрифта чата и полей ввода (ещё Ctrl + колесо / + / − / 0)
+        for i, (txt, step) in enumerate((("A−", -1), ("A+", 1))):
+            ctk.CTkButton(mh, text=txt, width=34, height=26, fg_color="gray30", hover_color="gray40",
+                          command=lambda d=step: self._chat_zoom(d)).grid(
+                row=0, column=1 + i, padx=(0, PAD_TIGHT))
+        self._chat_font = ctk.CTkFont(size=self._chat_fs)
 
-        self.chat_box = ctk.CTkTextbox(body, wrap="word", state="disabled")
+        self.chat_box = ctk.CTkTextbox(body, wrap="word", state="disabled", font=self._chat_font)
         self.chat_box.grid(row=1, column=0, sticky="nsew", pady=(0, PAD))
         # Строки действий/чувств - курсивом + приглушённым цветом.
         # CTkTextbox.tag_config запрещает font=, поэтому работаем с
@@ -1913,11 +2052,11 @@ class App(ctk.CTk):
             to_inner, variable=self._group_to_var, values=[t("group_to_all")],
             width=124, height=24, dynamic_resizing=False)
         self._group_to_menu.pack(side="left")
-        self.act_box = ctk.CTkTextbox(self._dlg_input, height=52, wrap="word")
+        self.act_box = ctk.CTkTextbox(self._dlg_input, height=52, wrap="word", font=self._chat_font)
         self.act_box.grid(row=1, column=0, sticky="ew")
         ctk.CTkLabel(self._dlg_input, text=t("dlg_reply_label"),
                      anchor="w").grid(row=2, column=0, sticky="w", pady=(PAD, 0))
-        self.reply_box = ctk.CTkTextbox(self._dlg_input, height=48, wrap="word")
+        self.reply_box = ctk.CTkTextbox(self._dlg_input, height=48, wrap="word", font=self._chat_font)
         self.reply_box.grid(row=3, column=0, sticky="nsew")
 
         # --- ввод для режима story: свободные указания / правки ---
@@ -1927,7 +2066,7 @@ class App(ctk.CTk):
         self._story_input.grid_rowconfigure(1, weight=1)
         ctk.CTkLabel(self._story_input, text=t("story_input_label"),
                      anchor="w").grid(row=0, column=0, sticky="w")
-        self.story_input = ctk.CTkTextbox(self._story_input, height=48, wrap="word")
+        self.story_input = ctk.CTkTextbox(self._story_input, height=48, wrap="word", font=self._chat_font)
         self.story_input.grid(row=1, column=0, sticky="nsew")
 
         # --- ввод для режима chat: просто сообщение ---
@@ -1937,7 +2076,7 @@ class App(ctk.CTk):
         self._chat_input.grid_rowconfigure(1, weight=1)
         ctk.CTkLabel(self._chat_input, text=t("chat_msg_label"),
                      anchor="w").grid(row=0, column=0, sticky="w")
-        self.chat_msg_box = ctk.CTkTextbox(self._chat_input, height=48, wrap="word")
+        self.chat_msg_box = ctk.CTkTextbox(self._chat_input, height=48, wrap="word", font=self._chat_font)
         self.chat_msg_box.grid(row=1, column=0, sticky="nsew")
         # картинки к следующему сообщению: [(имя файла, base64)]
         self._chat_images = []
@@ -2004,9 +2143,47 @@ class App(ctk.CTk):
 
         for w in (self.act_box, self.reply_box, self.story_input, self.chat_msg_box):
             w.bind("<Control-Return>", lambda e: self._on_send() or "break")
+        for w in (self.chat_box, self.act_box, self.reply_box, self.story_input, self.chat_msg_box):
+            w.bind("<Control-MouseWheel>",
+                   lambda e: self._chat_zoom(1 if e.delta > 0 else -1) or "break")
+        for seq, d in (("equal", 1), ("plus", 1), ("KP_Add", 1), ("minus", -1),
+                       ("KP_Subtract", -1), ("0", 0), ("KP_0", 0)):
+            self.bind(f"<Control-Key-{seq}>", lambda e, d=d: self._chat_zoom(d) or "break")
+        self._chat_zoom(None)
 
         self._chat_body.tkraise()   # контент поверх (пустых) фреймов вкладок
         self._apply_input_mode(self.mode_value)
+
+    def _chat_zoom(self, step):
+        """Шрифт чата: +1 / −1, 0 - обычный, None - только применить текущий."""
+        if step is not None:
+            fs = clamp_chat_font(CHAT_FONT_DEFAULT if step == 0 else self._chat_fs + step)
+            if fs == self._chat_fs:
+                return
+            self._chat_fs = fs
+            self._chat_font.configure(size=fs)
+            job = getattr(self, "_chat_zoom_job", None)
+            if job:
+                self.after_cancel(job)
+
+            def _save():
+                self._chat_zoom_job = None
+                try:
+                    self.store.save_settings(self._collect_inference_config())
+                except Exception:
+                    pass
+            self._chat_zoom_job = self.after(800, _save)
+        # курсив действий и жирные имена - свои шрифты тегов, их меняем следом
+        try:
+            size = tkfont.Font(font=self.chat_box._textbox.cget("font")).actual("size")
+            for f in (self._chat_italic, self._chat_bold):
+                f.configure(size=size)
+        except Exception:
+            pass
+        k = self._chat_fs / CHAT_FONT_DEFAULT          # поля ввода - те же две строки
+        for w, h in ((self.act_box, 52), (self.reply_box, 48), (self.story_input, 48),
+                     (self.chat_msg_box, 48)):
+            w.configure(height=max(h, round(h * k)))
 
     def _on_chat_tab_switch(self):
         """Клик по вкладке центрального таб-бара = смена режима работы."""
@@ -2692,10 +2869,11 @@ class App(ctk.CTk):
         self.mem_head = self.memory_box.get("1.0", "end").strip()
         self.mem_segments = []
         self._render_memory()
+        self._quiet_reset()
 
     def _edit_digest_prompt(self):
         """Правка system-промпта, которым генерируется память. Дефолт - под
-        текущий язык (`DIGEST_SYSTEM` / `DIGEST_SYSTEM_EN`); пустой
+        текущий язык (`prompt_builder.digest_system`); пустой
         `_digest_prompt` = «использовать дефолт», т.е. промпт памяти
         переключается вместе с языком автоматически."""
         default = digest_system(i18n.get_lang())
@@ -2706,10 +2884,8 @@ class App(ctk.CTk):
         self.wait_window(dlg)
         if dlg.result is None:
             return
-        new = dlg.result.strip()
-        # пусто или совпадает с любым из встроенных дефолтов -> хранить пусто
-        builtins = {DIGEST_SYSTEM.strip(), DIGEST_SYSTEM_EN.strip()}
-        self._digest_prompt = "" if (not new or new in builtins) else new
+        # пусто или совпадает с любым из встроенных -> хранить пусто
+        self._digest_prompt = own_digest_prompt(dlg.result)
         self.store.save_settings(self._collect_inference_config())
 
     # ------------------------------------------------- пресеты: селекторы ----
@@ -2780,6 +2956,8 @@ class App(ctk.CTk):
                 (p for p in self._load_block_presets(block) if p.name == choice), None)
         if block == "scenario":
             self._stage = {**scenario_stages.blank_state(), "start": len(self.history)}
+            self._story_cancel()
+            self._story = story_run.blank()
         self._refresh_active_label()
 
     def _open_manager(self, block):
@@ -2843,6 +3021,7 @@ class App(ctk.CTk):
 
     def _refresh_active_label(self):
         self._group_fix_mutes()
+        self._wd_sync_rows()
         self._stage_refresh()
         def nm(block):
             obj = self.active.get(block)
@@ -2901,12 +3080,16 @@ class App(ctk.CTk):
         заменил историю - старый пересказ ей больше не соответствует)."""
         self.story_recap = ""
         self.story_recap_upto = 0
+        self._story = story_run.blank()
 
     def _on_mode_change(self, value):
+        self._quiet_cancel()
         if value != "group" and self._group_running():
             self._group_cancel()                  # ушли из «Группы» - цепочку реплик не продолжаем
             if self.stop_event is not None:
                 self.stop_event.set()
+        if value != "story":
+            self._story_cancel()
         self.mode_value = value
         self._update_send_btn_label()
         # синхронизировать таб-бар (клик по нему уже выставил вкладку сам)
@@ -2942,6 +3125,8 @@ class App(ctk.CTk):
         self._render_model_selector()
 
     def _append_chat(self, text: str, tag: str = None):
+        # длинный рассказ читают, пока он пишется: отмотали вверх - не дёргаем вниз
+        follow = self._sr is None or self.chat_box.yview()[1] > 0.995
         self.chat_box.configure(state="normal")
         if tag:
             self.chat_box.insert("end", text, tag)
@@ -2949,7 +3134,8 @@ class App(ctk.CTk):
             self.chat_box.insert("end", text)
         if self._hang:
             self._retag_turn()
-        self.chat_box.see("end")
+        if follow:
+            self.chat_box.see("end")
         self.chat_box.configure(state="disabled")
 
     # --------------------------------------- аватарки рядом с репликами ----
@@ -2976,7 +3162,7 @@ class App(ctk.CTk):
             ph = photos.to_tk(pil, master=self)
             self._avatar_cache[key] = ph
             if ph is not None:
-                self._chat_images[str(ph)] = ph      # реестр: имя в Tk -> объект
+                self._avatar_images[str(ph)] = ph    # реестр: имя в Tk -> объект
         return self._avatar_cache[key]
 
     def _begin_turn(self, name):
@@ -3028,7 +3214,7 @@ class App(ctk.CTk):
                 elif kind == "image":
                     # Tk называет повторные вставки одной картинки
                     # "pyimage3#1", "pyimage3#2"... - отрезаем суффикс
-                    img = self._chat_images.get(str(val).split("#")[0])
+                    img = self._avatar_images.get(str(val).split("#")[0])
                     if img is not None:
                         tb.image_create("end-1c", image=img, align="center")
         finally:
@@ -3108,9 +3294,12 @@ class App(ctk.CTk):
                 t("clear_dlg_title"), t("clear_dlg_msg")):
             return
         self.history = []
+        self._group_back = {}
         self._stage = scenario_stages.blank_state()
         self._reset_memory()
         self._reset_story_recap()
+        self._wd_reset(back_to_start=True)
+        self._quiet_reset()
         self._update_send_btn_label()
         self.chat_box.configure(state="normal")
         self.chat_box.delete("1.0", "end")
@@ -3126,9 +3315,12 @@ class App(ctk.CTk):
         if not messagebox.askyesno(t("clear_all_title"), t("clear_all_msg")):
             return
         self.history = []
+        self._group_back = {}
         self._stage = scenario_stages.blank_state()
         self._reset_memory()
         self._reset_story_recap()
+        self._wd_reset(back_to_start=True)
+        self._quiet_reset()
         self._update_send_btn_label()
         self.chat_box.configure(state="normal")
         self.chat_box.delete("1.0", "end")
@@ -3255,6 +3447,8 @@ class App(ctk.CTk):
         """Дособрать память диалога (хвост), затем обновить динамическую -
         ЕДИНСТВЕННОЕ место, где эти два запроса идут подряд. `then(status)`
         зовётся в главном потоке по окончании."""
+        self._quiet_reset()
+        self._wd_mem_clothes()
         model = self._model_for()
         inf = self._collect_inference_config(for_request=True)
         N = inf.digest_window or 6
@@ -3373,12 +3567,17 @@ class App(ctk.CTk):
                       "muted": [b for b, v in self._group_muted.items() if v]},
             "chat": self._chat_segments(),
             "stage": dict(self._stage),
+            "story_run": copy.deepcopy(self._story),
+            "story_parts": bool(self._story_parts_var.get()),
             "scene": {b: (self.active[b].to_dict() if self.active.get(b) else None)
                       for b in BLOCK_ORDER},
             "story_characters": [c.to_dict() for c in self.story_characters],
             "story_size": self._story_size_value(),
             "dialogue_details": self.dialogue_details_box.get("1.0", "end-1c"),
             "story_details": self.story_details_box.get("1.0", "end-1c"),
+            "wardrobe": {"on": bool(self._wd_on_var.get()), "text": self._wd_text(),
+                         "gone": {w: list(v) for w, v in self._wd_gone.items()},
+                         "upto": self._wd_upto, "start": self._wd_start},
             "draft": {"act": self.act_box.get("1.0", "end-1c"),
                       "reply": self.reply_box.get("1.0", "end-1c"),
                       "story": self.story_input.get("1.0", "end-1c"),
@@ -3437,6 +3636,13 @@ class App(ctk.CTk):
                 box.insert("1.0", text)
         put(self.dialogue_details_box, d.get("dialogue_details"))
         put(self.story_details_box, d.get("story_details"))
+        wd = d.get("wardrobe") or {}
+        self._wd_reset()
+        self._quiet_reset()
+        self._wd_on_var.set(bool(wd.get("on")))
+        self._wd_set_text(wd.get("text") if isinstance(wd.get("text"), str) else "")
+        self._wd_gone = wardrobe.clean_gone(wd.get("gone"), self._wd_state())
+        self._wd_start = wd.get("start") if isinstance(wd.get("start"), str) else None
         draft = d.get("draft") or {}
         for box, key in ((self.act_box, "act"), (self.reply_box, "reply"),
                          (self.story_input, "story"), (self.chat_msg_box, "chat")):
@@ -3450,6 +3656,7 @@ class App(ctk.CTk):
         self.mem_head = d.get("mem_head") if isinstance(d.get("mem_head"), str) else ""
         self.mem_segments = [s for s in d.get("mem_segments") or [] if isinstance(s, str)]
         self.digested_upto = min(max(int(d.get("digested_upto") or 0), 0), n)
+        self._wd_upto = min(max(int(wd.get("upto") or 0), 0), n)
         self.story_recap = d.get("story_recap") if isinstance(d.get("story_recap"), str) else ""
         self.story_recap_upto = min(max(int(d.get("story_recap_upto") or 0), 0), n)
         self.dyn_new = [s for s in d.get("dyn_new") or [] if isinstance(s, str)][
@@ -3457,13 +3664,17 @@ class App(ctk.CTk):
         self.dyn_q = {k: list(v) for k, v in (d.get("dyn_q") or {}).items()}
         self._dyn_queues = None
         self._group = self._group_blank()
-        scn = self.active.get("scenario")
+        self._story = story_run.clean(d.get("story_run"), n)
+        self._story_parts_var.set(bool(d.get("story_parts")))
+        plan = self._story["plan"] if d.get("mode") == "story" else None
         self._stage = scenario_stages.clean_state(
-            d.get("stage") or {}, len(getattr(scn, "stages", []) or []), n)
+            d.get("stage") or {}, len(plan["stages"] if plan else
+                                      getattr(self.active.get("scenario"), "stages", None) or []), n)
         grp = d.get("group") or {}
         self._group_turns_var.set(str(group_chat.clamp_turns(grp.get("turns"))))
         raw_muted = grp.get("muted") or []
         self._group_muted = {b: b in raw_muted for b in (*CHAR_BLOCKS, "protagonist")}
+        self._group_back = {}
         self._group_right = "character2"
         self._group_fix_mutes()
         self._history_backup, self._details_backup = [], ""
@@ -3848,6 +4059,11 @@ class App(ctk.CTk):
                 daemon=True).start()
             return
 
+        # --- story по частям: цепочка запросов, см. story_ui ---
+        if self.mode_value == "story" and self._story_parts_on():
+            self._story_begin(model, inf, think, nudge)
+            return
+
         # --- story: продолжаем существующую историю, а пересказ ещё не
         # свежий (появились новые непересказанные ходы ЗА ВЫЧЕТОМ последних
         # STORY_RECAP_KEEP_RAW_TURNS - те всегда шлются как есть, дословно)
@@ -3866,6 +4082,13 @@ class App(ctk.CTk):
             action, reply = self._read_input()
             if not action and not reply:
                 return
+            self._quiet_cancel()                  # тихая задача не задерживает реплику
+            self._q_set_cfg(inf, digest_window)
+            forced_done, self._q_force_done = self._q_force_done, False
+            if not forced_done and quiet.fold_overdue(len(self.history), self.digested_upto,
+                                                      digest_window):
+                self._quiet_force(model, self._on_send)   # память отстала - собрать до реплики
+                return                                    # (не вышло - реплика всё равно идёт)
             system_prompt = build_system_prompt(
                 character=self._active_or_empty("character"),
                 environment=self._active_or_empty("environment"),
@@ -3903,7 +4126,7 @@ class App(ctk.CTk):
         else:
             system_prompt = build_system_prompt(
                 characters=list(self.story_characters),
-                scenario=self._stage_prompt_scn(self._active_or_empty("scenario")),
+                scenario=self._story_flat_scn(self._active_or_empty("scenario")),
                 mode="story",
                 system_config=self._active_or_empty("system_config"),
                 protagonist=self._active_or_empty("protagonist"),
@@ -3961,6 +4184,7 @@ class App(ctk.CTk):
         self._dyn_limit = inf.dyn_limit()      # предел динамической памяти (Settings)
         sp, recent = _build_recent(self.history)
         messages = self._stage_inject([{"role": "system", "content": sp}] + recent, lang)
+        messages = self._wd_inject(messages, lang)
 
         response_format = STRUCTURED_DIALOGUE_SCHEMA if structured else None
         reply_sep = "\n\n" if self.mode_value == "dialogue" else ""
@@ -3979,6 +4203,494 @@ class App(ctk.CTk):
             kwargs={"think_timeout": inf.think_seconds()},
             daemon=True).start()
 
+
+
+    # ------------------------------------------------ тихие задачи ----
+    # См. quiet.py. После реплики «Диалога» (маркер __DONE__ после __REPLY_OK__) и
+    # после цепочки реплик «Группы» - _quiet_kick: следующая готовая задача в своём
+    # потоке; её результат -> __QUIET__ -> _quiet_done (запись целиком, в главном
+    # потоке) -> следующая. Новый ход / очистка / загрузка прерывают задачу.
+    def _q_set_cfg(self, inf, n_turns):
+        """Настройки хода для тихих задач (как у самой реплики)."""
+        self._dyn_limit = inf.dyn_limit()
+        self._q_cfg = {"N": n_turns or 0, "prompt": inf.digest_prompt,
+                       "dyn_char": self._dyn_char(inf),
+                       "opts": inf.to_options(), "keep": inf.keep_alive or None}
+
+    def _q_opts(self, model):
+        """Параметры скрытых запросов - как у ПОСЛЕДНЕЙ реплики (num_ctx, num_gpu):
+        другой размер контекста заставил бы Ollama перезагрузить модель."""
+        got = self._last_req.get(model)
+        if got:
+            return dict(got[0] or {}), got[1]
+        if not self._q_cfg:
+            inf = self._collect_inference_config(for_request=True)
+            return inf.to_options(), inf.keep_alive or None
+        return dict(self._q_cfg.get("opts") or {}), self._q_cfg.get("keep")
+
+    def _quiet_cancel(self):
+        if self._q_thread is not None and self._q_thread.is_alive():
+            self._q_stop.set()
+
+    def _quiet_reset(self):
+        """Диалог очистили / загрузили / память правили: идущая задача прерывается,
+        её ответ (старое «поколение») не записывается."""
+        self._quiet_cancel()
+        self._q_gen += 1
+        self._q_tried = set()
+
+    def _quiet_jobs(self, model) -> dict:
+        jobs = {}
+        if not self._q_forced:
+            jobs["wardrobe"] = self._wd_job(model)
+        if self.mode_value == "dialogue" and not self.generating:
+            jobs["fold"] = self._fold_job(model)
+            if not self._q_forced and jobs["fold"] is None:
+                jobs["dyn"] = self._dyn_job(model)
+        return {k: v for k, v in jobs.items()
+                if v is not None and quiet.attempt_key(k, *v[1]) not in self._q_tried}
+
+    def _quiet_kick(self, model=None):
+        """(главный поток) Запустить следующую тихую задачу, если она есть."""
+        if self._q_thread is not None and self._q_thread.is_alive():
+            return
+        if (self.generating or self._rebuilding or self._group_running()) and not self._q_forced:
+            return
+        model = model or self._q_cfg.get("model") or self._model_for()
+        self._q_cfg["model"] = model
+        jobs = self._quiet_jobs(model)
+        kind = quiet.pick({k: True for k in jobs}, forced=bool(self._q_forced))
+        if kind is None:
+            self._quiet_finish_forced()
+            return
+        _kind, key, work = jobs[kind]
+        key = quiet.attempt_key(kind, *key)
+        self._q_tried.add(key)
+        stop = self._q_stop = threading.Event()
+        gen = self._q_gen
+        if not self.generating and kind in ("fold", "dyn"):
+            self.gen_status.configure(text=t("st_quiet_memory" if kind == "fold" else "st_quiet_dyn"))
+
+        def run():
+            try:
+                res = work(stop)
+            except Exception as e:                    # noqa: BLE001 - задача не роняет приложение
+                self.log_queue.put(self._fmt_log_entry(f"QUIET TASK {kind}: error", str(e)))
+                res = None
+            self.token_queue.put(("__QUIET__", kind, gen, stop.is_set(), res, key))
+        self._q_thread = threading.Thread(target=run, daemon=True)
+        self._q_thread.start()
+
+    def _quiet_done(self, kind, gen, stopped, res, key):
+        """(главный поток) Тихая задача закончилась: записать результат (если не
+        прервана и не устарела) и взять следующую. Прерванную - повторить потом
+        (сбой - нет: та же задача в том же состоянии второй раз не идёт)."""
+        if self.gen_status.cget("text") in (t("st_quiet_memory"), t("st_quiet_dyn")):
+            self.gen_status.configure(text="")
+        if gen == self._q_gen and not stopped and res is not None:
+            if kind == "wardrobe":
+                self._wd_done(*res)
+            elif kind == "fold":
+                self._fold_commit(res)
+            elif kind == "dyn":
+                self._dyn_commit(res)
+        if stopped:
+            self._q_tried.discard(key)
+        self.after(10, self._quiet_kick)               # идёт реплика - _quiet_kick подождёт
+
+    def _quiet_force(self, model, then):
+        """Сводка памяти слишком отстала: собрать её ДО реплики (интерфейс занят,
+        как при сборке раньше), затем `then()`."""
+        self._q_forced = then
+        self._q_cfg["model"] = model
+        self._rebuilding = True
+        for b in (self.send_btn, self.clear_btn, self._clear_all_btn,
+                  self._mem_rebuild_btn, self.sessions_btn):
+            b.configure(state="disabled")
+        self.gen_status.configure(text=t("st_memory"))
+        self._quiet_kick(model)
+
+    def _quiet_finish_forced(self):
+        then, self._q_forced = self._q_forced, None
+        if then is None:
+            return
+        self._rebuilding = False
+        for b in (self.send_btn, self.clear_btn, self._clear_all_btn,
+                  self._mem_rebuild_btn, self.sessions_btn):
+            b.configure(state="normal")
+        self.gen_status.configure(text="")
+        self._q_force_done = True
+        self.after(60, then)
+
+    def _fold_job(self, model):
+        """Тихая задача «сводка памяти диалога»: один кусок истории (до N ходов)
+        -> сводка; при переполнении - уплотнение старых сводок. Считается на
+        копиях, записывается в _fold_commit."""
+        N = int(self._q_cfg.get("N") or 0)
+        span = quiet.fold_span(len(self.history), self.digested_upto, N)
+        if span is None:
+            return None
+        if self._q_forced and not quiet.fold_overdue(len(self.history), self.digested_upto, N):
+            return None
+        a, b = span
+        seg = [dict(m) for m in self.history[a:b]]
+        head0, segs0 = self.mem_head, list(self.mem_segments)
+        names = self._mem_names()
+        lang = i18n.get_lang()
+        msgs = build_segment_summary_messages(self._render_memory(), seg,
+                                              system_prompt=self._q_cfg.get("prompt") or "",
+                                              lang=lang, clothes=self._wd_mem_clothes(), **names)
+        mem_state = self._wd_mem_state
+        opts, keep = self._q_opts(model)
+        ta, tb = a // 2 + 1, b // 2
+        stub = t("mem_segment_stub", a=ta, b=tb)
+        titles = (t("log_mem_seg_request", model=model, a=ta, b=tb),
+                  t("log_mem_seg_response", model=model, a=ta, b=tb),
+                  t("log_mem_consolidate_request", model=model),
+                  t("log_mem_consolidate_response", model=model))
+
+        def work(stop):
+            text = self._run_hidden(model, msgs, self._mem_opts(opts, 500), keep,
+                                    titles[0], titles[1], stop_event=stop)
+            if stop.is_set():
+                return None
+            got = bool((text or "").strip())
+            summary = self._wd_check_summary((text or "").strip(), mem_state) or stub
+            head, segs = head0, segs0 + [summary]
+            while len(segs) > MEM_SEGMENTS_KEEP:
+                c_text = self._run_hidden(
+                    model, build_consolidation_messages(head, [segs[0]], lang=lang, **names),
+                    self._mem_opts(opts, 900), keep, titles[2], titles[3], stop_event=stop)
+                if stop.is_set():
+                    return None
+                if c_text and c_text.strip():
+                    head, segs = c_text.strip(), segs[1:]
+                elif len(segs) > MEM_SEGMENTS_MAX:
+                    head, segs = (head + "\n\n" + segs[0]).strip(), segs[1:]
+                else:
+                    break                              # попробуем на следующем рубеже
+            return a, b, seg, head0, segs0, head, segs, summary, got
+        return ("fold", (a, b, len(head0), len(segs0)), work)
+
+    def _fold_commit(self, res):
+        """(главный поток) Записать сводку целиком - только если за это время
+        ничего не поменялось (история, память, рубеж)."""
+        a, b, seg, head0, segs0, head, segs, summary, got = res
+        if (self.digested_upto != a or self.history[a:b] != seg
+                or self.mem_head != head0 or self.mem_segments != segs0):
+            return
+        self.mem_head, self.mem_segments, self.digested_upto = head, segs, b
+        if got:
+            self.dyn_new.append(summary)
+            del self.dyn_new[:-dynamic_memory.DYN_NEW_MAX_ITEMS]
+        self._render_memory()
+        if self._right_tabs.get() == self._tab_memory:
+            self._refresh_memory_box()
+
+    def _dyn_job(self, model):
+        """Тихая задача «динамическая память персонажа»: накопилось
+        DYN_MIN_NEW новых сводок. Записывается в _dyn_commit."""
+        char = self._q_cfg.get("dyn_char")
+        if char is None or len(self.dyn_new) < dynamic_memory.DYN_MIN_NEW:
+            return None
+        consumed, old = list(self.dyn_new), char.dyn_memory
+        prot = self.active.get("protagonist")
+        lang = i18n.get_lang()
+        limit = self._dyn_limit
+        mode = dynamic_memory.choose_mode(old, limit, lang)
+        msgs = dynamic_memory.build_messages(
+            char.name, getattr(prot, "name", "") or "", old, consumed, limit=limit,
+            lang=lang, rules=getattr(char, "dyn_prompt", ""), mode=mode)
+        if mode == "delta":
+            schema, num_predict = dynamic_memory.DYN_DELTA_SCHEMA, 900
+        else:
+            schema, num_predict = dynamic_memory.DYN_SCHEMA, int(limit / 1.5) + 600
+        opts, keep = self._q_opts(model)
+        name = char.name or "?"
+
+        def work(stop):
+            text = self._run_hidden(
+                model, msgs, self._mem_opts(opts, num_predict), keep,
+                t("log_dyn_request", name=name, model=model) + f" [{mode}]",
+                t("log_dyn_response", name=name, model=model) + f" [{mode}]",
+                stop_event=stop, response_format=schema)
+            if stop.is_set():
+                return None
+            status, new = dynamic_memory.interpret_reply(text, old, limit, lang, mode)
+            return char, old, consumed, status, new
+        return ("dyn", (char.id, len(consumed), len(old or "")), work)
+
+    def _dyn_commit(self, res):
+        char, old, consumed, status, new = res
+        name = char.name or "?"
+        if char.dyn_memory != old or self.dyn_new[:len(consumed)] != consumed:
+            return                       # память правили / сводки сменились - в другой раз
+        if status == "changed":
+            char.dyn_memory = new
+            self._apply_dyn_memory(char.id, new)
+            self._append_log(self._fmt_log_entry(t("log_dyn_updated", name=name, chars=len(new)), new))
+        elif status == "same":
+            self._append_log(self._fmt_log_entry(t("log_dyn_same", name=name), ""))
+        else:
+            self._append_log(self._fmt_log_entry(t("log_dyn_failed", name=name), ""))
+        if status != "fail":
+            del self.dyn_new[:len(consumed)]
+
+    # ------------------------------------------------ «Кто во что одет» ----
+    # См. wardrobe.py. Список - в поле на вкладке «Сцена» (по строке на человека),
+    # в каждый запрос реплики идёт справкой в конце последней реплики героя. Раз в
+    # wardrobe.TRACK_EVERY реплик персонажа скрытый запрос обновляет список - уже
+    # ПОСЛЕ показанной реплики, пока пользователь её читает. Пользователь отправил
+    # новый ход раньше, чем учёт закончился, - учёт прерывается и повторится после
+    # следующей реплики (охватит и её): ждать его не приходится никогда.
+    # Поля - по одному на человека: герой и персонажи сцены, плюс те, у кого в
+    # списке что-то осталось от прежнего состава (чтобы вещи не пропадали молча;
+    # очищенное поле такого человека исчезает при следующей смене состава).
+    # Наружу список по-прежнему текстом «Имя: вещь, вещь» по строкам.
+    def _wd_text(self) -> str:
+        lines = []
+        for name, _row, box in getattr(self, "_wd_rows", []):
+            v = " ".join(box.get("1.0", "end-1c").split())
+            if v:
+                lines.append(f"{name}: {v}")
+        return "\n".join(lines)
+
+    def _wd_set_text(self, text):
+        state = wardrobe.parse_text(text or "")
+        names = self._wd_names()
+        self._wd_build_rows(names + [n for n in state if n not in names])
+        nothing = wardrobe.nothing_word(i18n.get_lang())
+        for name, _row, box in self._wd_rows:
+            box.delete("1.0", "end")
+            if name in state:
+                box.insert("1.0", ", ".join(state[name]) or nothing)
+
+    def _wd_sync_rows(self):
+        """Состав сцены сменился - поля под новый состав, вещи сохраняются."""
+        if getattr(self, "_wd_rows", None) is None:
+            return
+        names = self._wd_names()
+        text = self._wd_text()
+        extra = [n for n in wardrobe.parse_text(text) if n not in names]
+        if [n for n, _r, _b in self._wd_rows] != names + extra:
+            self._wd_set_text(text)
+
+    def _wd_build_rows(self, names):
+        if [n for n, _r, _b in self._wd_rows] != names:
+            for _n, row, _b in self._wd_rows:
+                row.destroy()
+            self._wd_rows = []
+            cast = set(self._wd_names())
+            for name in names:
+                row = ctk.CTkFrame(self._wd_rows_frame, fg_color="transparent")
+                row.pack(fill="x", pady=(0, PAD_TIGHT))
+                lbl = ctk.CTkLabel(row, text=f"{name}:", anchor="w",
+                                   font=ctk.CTkFont(size=12, weight="bold"))
+                if name not in cast:            # уже не на сцене: вещи остались в списке
+                    lbl.configure(text_color="gray")
+                lbl.pack(fill="x")
+                box = ctk.CTkTextbox(row, height=44, wrap="word")
+                box.pack(fill="x")
+                self._wd_rows.append((name, row, box))
+        if names:
+            self._wd_empty_lbl.pack_forget()
+        else:
+            self._wd_empty_lbl.pack(fill="x")
+
+    def _wd_state(self) -> dict:
+        return wardrobe.parse_text(self._wd_text())
+
+    def _wd_active(self) -> bool:
+        return (bool(self._wd_on_var.get()) and self.mode_value in ("dialogue", "group")
+                and bool(self._wd_state()))
+
+    def _wd_toggle(self):
+        self._wd_open = not self._wd_open
+        self._wd_render_open()
+
+    def _wd_render_open(self):
+        if self._wd_open:
+            self._wd_body.pack(fill="x")
+        else:
+            self._wd_body.pack_forget()
+        self._wd_toggle_btn.configure(text=t("wd_hide" if self._wd_open else "wd_show"))
+        rc = getattr(self._preset_panel, "_autohide_recheck", None)
+        if rc:
+            rc()
+
+    def _wd_cancel(self):
+        self._quiet_cancel()
+
+    def _wd_reset(self, back_to_start=False):
+        """Новый диалог: учёт с нуля; back_to_start - вернуть список, каким он был
+        к первой реплике (после «Очистить»)."""
+        self._wd_cancel()
+        self._wd_upto = 0
+        self._wd_gone = {}
+        if back_to_start and self._wd_start is not None:
+            self._wd_set_text(self._wd_start)
+        self._wd_start = None
+
+    def _wd_inject(self, messages, lang):
+        """(главный поток, ход уже в истории) Справка «сейчас надето» в запрос."""
+        self._wd_mem_clothes()                  # для сводки памяти внутри хода («Группа»)
+        if not self._wd_active():
+            return messages
+        self._quiet_cancel()                    # учёт не должен задерживать реплику
+        if self._wd_start is None or len(self.history) <= 1:
+            self._wd_start = self._wd_text()
+        state = self._wd_state()
+        if not wardrobe.has_items(state):
+            return messages
+        lag = len(self.history) - 1 > self._wd_upto     # есть ещё не учтённые реплики
+        return wardrobe.add_note(messages, wardrobe.note(state, lag, lang))
+
+    def _wd_mem_clothes(self) -> str:
+        """(главный поток) Список «кто во что одет» для сводки памяти диалога
+        (prompt_builder.SEGMENT_CLOTHES_RULE): память не ведёт его второй раз.
+        Пусто - учёт выключен. Копия - в `_wd_clothes` для фоновых потоков."""
+        state = self._wd_state() if self._wd_active() else {}
+        has = wardrobe.has_items(state)
+        self._wd_clothes = wardrobe.worn_text(state, i18n.get_lang()) if has else ""
+        self._wd_mem_state = (({w: list(v) for w, v in state.items()},
+                               {w: list(v) for w, v in self._wd_gone.items()}) if has else ({}, {}))
+        return self._wd_clothes
+
+    def _wd_check_summary(self, summary, mem_state):
+        """(любой поток) Сводка памяти: вычеркнуть «снятая вещь на ней»
+        (wardrobe.strip_gone_claims), вычеркнутое - в Logs."""
+        state, gone = mem_state
+        text, dropped = wardrobe.strip_gone_claims(summary, state, gone)
+        if dropped:
+            self.log_queue.put(self._fmt_log_entry(t("log_wd_mem_drop"), "\n".join(dropped)))
+        return text or summary
+
+    def _wd_speaker(self, m) -> str:
+        if m.get("speaker"):
+            return m["speaker"]
+        obj = self.active.get("protagonist" if m.get("role") == "user" else "character")
+        return (obj.name if obj and obj.name else "") or (
+            t("you_prefix") if m.get("role") == "user" else "?")
+
+    def _wd_job(self, model):
+        """(главный поток) Тихая задача «обновить список одежды», если пора:
+        с прошлого учёта накопилось wardrobe.TRACK_EVERY реплик персонажа."""
+        if not self._wd_active():
+            return None
+        self._wd_upto = min(self._wd_upto, len(self.history))
+        seg = self.history[self._wd_upto:]
+        if sum(m.get("role") == "assistant" for m in seg) < wardrobe.TRACK_EVERY:
+            return None
+        upto = len(self.history)
+        seg = seg[-wardrobe.MAX_LINES:]
+        lines = [(self._wd_speaker(m), m.get("content") or "") for m in seg]
+        state = self._wd_state()
+        gone = wardrobe.clean_gone(self._wd_gone, state)
+        lang = i18n.get_lang()
+        msgs = wardrobe.build_track_messages(state, gone, lines, lang)
+        fmt = wardrobe.track_schema(state, gone, lang)
+        opts, keep = self._q_opts(model)
+        opts = wardrobe.options(opts, wardrobe.TRACK_TOKENS)
+        text0 = self._wd_text()
+
+        def work(stop):
+            raw = self._run_hidden(model, msgs, opts, keep, t("log_wd_req"), t("log_wd_resp"),
+                                   stop_event=stop, response_format=fmt)
+            return raw, text0, state, gone, lines, upto, lang
+        return ("wardrobe", (upto, self._wd_upto, text0), work)
+
+    def _wd_done(self, raw, text0, state, gone, lines, upto, lang):
+        """(главный поток) Ответ учёта. Пользователь успел поправить список -
+        его правка главнее."""
+        if raw is None or upto > len(self.history):
+            return
+        self._wd_upto = upto
+        if self._wd_text() != text0:
+            return
+        new, gone2, changed = wardrobe.apply_reply(raw, state, gone, lines, lang)
+        self._wd_gone = gone2
+        if changed:
+            self._wd_set_text(wardrobe.format_text(new))
+
+    def _wd_names(self) -> list:
+        """Кто на сцене: герой и персонажи режима (имена пресетов)."""
+        blocks = ["protagonist", "character"] + (
+            ["character2", "character3"] if self.mode_value == "group" else [])
+        out = []
+        for b in blocks:
+            obj = self.active.get(b)
+            n = (obj.name or "").strip() if obj else ""
+            if n and n not in out:
+                out.append(n)
+        return out
+
+    def _wd_scene_text(self) -> str:
+        """Всё, от чего зависит одежда: место, погода, сценарий, внешность."""
+        parts = []
+        env = self.active.get("environment")
+        if env:
+            parts.append("; ".join(x for x in (env.name, env.location, env.time_of_day,
+                                               env.weather, env.atmosphere) if x))
+        scn = self._stage_prompt_scn(self.active.get("scenario"))
+        if scn:
+            parts.append("\n".join(x for x in (scn.base_scenario, scn.additional_params) if x))
+        blocks = ["protagonist", "character"] + (
+            ["character2", "character3"] if self.mode_value == "group" else [])
+        for b in blocks:
+            obj = self.active.get(b)
+            if obj and obj.name:
+                parts.append(f"{obj.name}: " + " ".join(
+                    x for x in (obj.appearance, (obj.biography or "")[:600]) if x))
+        details = self.dialogue_details_box.get("1.0", "end").strip()
+        if details:
+            parts.append(details)
+        return "\n\n".join(p for p in parts if p.strip())
+
+    def _wd_suggest(self):
+        if self._wd_suggesting:
+            return
+        names = self._wd_names()
+        if not names:
+            messagebox.showinfo(t("wd_title"), t("wd_no_names"))
+            return
+        model = self._model_for()
+        if self._no_model(model):
+            messagebox.showwarning(t("pick_model_title"), t("pick_model_msg"))
+            return
+        cur = self._wd_text().strip()
+        if cur and cur != self._wd_last_suggest.strip() and not messagebox.askyesno(
+                t("wd_title"), t("wd_replace_q")):
+            return
+        lang = i18n.get_lang()
+        msgs = wardrobe.build_suggest_messages(names, self._wd_scene_text(), lang)
+        inf = self._collect_inference_config(for_request=True)
+        opts = wardrobe.options(inf.to_options(), wardrobe.SUGGEST_TOKENS)
+        opts["temperature"] = 0.7                     # «ещё раз» - другой вариант
+        keep = inf.keep_alive or None
+        self._wd_suggesting = True
+        self._wd_suggest_btn.configure(state="disabled", text=t("wd_suggesting"))
+
+        def work():
+            raw = self._run_hidden(model, msgs, opts, keep, t("log_wd_sug_req"),
+                                   t("log_wd_sug_resp"),
+                                   response_format=wardrobe.suggest_schema(names))
+            self.token_queue.put(("__WD_SUGGEST__", raw, names))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _wd_suggest_done(self, raw, names):
+        self._wd_suggesting = False
+        self._wd_suggest_btn.configure(state="normal", text=t("wd_suggest"))
+        got = wardrobe.parse_suggest(raw, names)
+        if not got:
+            messagebox.showwarning(t("wd_title"), t("wd_suggest_fail"))
+            return
+        text = wardrobe.format_text({n: got.get(n, []) for n in names})
+        self._wd_set_text(text)
+        self._wd_last_suggest = text
+        self._wd_gone = {}
+        if not self.history:
+            self._wd_start = None
+
     # ------------------------------------------------ режим «Группа» ----
     # Два персонажа + герой-наблюдатель (см. group_chat.py). Один запрос =
     # одна реплика одного персонажа; кто говорит дальше - решает КОД по полю
@@ -3995,7 +4707,7 @@ class App(ctk.CTk):
     def _group_blank():
         return {"running": False, "auto": False, "pause": False, "chain_left": 0,
                 "queue": [], "next": None, "pending_hero": None, "hero_skipped": False,
-                "first": False, "wait_job": None}
+                "first": False, "wait_job": None, "limit": 0, "done": 0}
 
     def _group_running(self) -> bool:
         return bool(self._group.get("running"))
@@ -4071,7 +4783,7 @@ class App(ctk.CTk):
         if reason == "paused":
             txt = t("st_group_paused")
         elif reason == "limit":
-            txt = t("st_group_limit", n=group_chat.clamp_turns(self._group_turns_var.get()))
+            txt = t("st_group_limit", n=g["limit"])
         elif reason and reason.startswith("wait:"):
             txt = t("st_group_wait_hero", name=reason[5:])
         if not self.generating:
@@ -4151,6 +4863,7 @@ class App(ctk.CTk):
                 self._append_chat("\n")
             self._append_chat(reply + "\n")
         self._end_turn()
+        self._group_back.pop("protagonist", None)        # заговорил сам - его уже видят
         queue = group_chat.after_hero(to, r["active"], self.history)
         g = self._group
         g.update(running=True, auto=False, pause=False,
@@ -4192,15 +4905,27 @@ class App(ctk.CTk):
             skipped = False                  # к герою не обращаются - и «промолчал» не говорим
         limit = group_chat.clamp_turns(self._group_turns_var.get()) if auto else 1
         self._group_turns_var.set(str(group_chat.clamp_turns(self._group_turns_var.get())))
-        self._group.update(running=True, auto=auto, pause=False, chain_left=limit,
+        self._group.update(running=True, auto=auto, pause=False, chain_left=limit, limit=limit, done=0,
                            queue=[], next=speaker, hero_skipped=skipped, first=True)
         self._group_run_next()
 
     # ---- цепочка реплик ----
+    def _group_apply_limit(self):
+        """Автодиалог идёт по ТЕКУЩЕМУ значению поля «Лимит реплик»: его можно
+        поднять или опустить на ходу. Считаются все реплики с нажатия «▶ Авто»."""
+        g = self._group
+        if g["auto"]:
+            g["limit"] = group_chat.typed_turns(self._group_turns_var.get()) or g["limit"]
+            g["chain_left"] = g["limit"] - g["done"]
+
     def _group_run_next(self):
         g = self._group
         if g["pause"]:
             self._group_stop_chain("paused")
+            return
+        self._group_apply_limit()
+        if g["auto"] and g["chain_left"] <= 0 and time.monotonic() - self._group_turns_edited < 2:
+            g["wait_job"] = self.after(700, self._group_wait_done)   # число ещё печатают («5» из «50»)
             return
         if g["chain_left"] <= 0:
             self._group_stop_chain("limit" if g["auto"] else None)
@@ -4256,11 +4981,14 @@ class App(ctk.CTk):
         avg = group_chat.clamp_reply_len(self._group_len_var.get())
         length = group_chat.pick_length(self.history, speaker, avg=avg)
         speech_cap, np_cap = group_chat.length_limits(length, avg)
+        self._quiet_cancel()
         messages = [{"role": "system", "content": sp},
                     {"role": "user", "content": group_chat.build_user_message(
                         recent, speaker, r["hero"], lang, hero_skipped=hero_skipped,
-                        length=length, avg=avg, hero_muted=r["hero_muted"])}]
+                        length=length, avg=avg, hero_muted=r["hero_muted"],
+                        back=self._group_back_names(r))}]
         messages = self._stage_inject(messages, lang)
+        messages = self._wd_inject(messages, lang)
         opts = inf.to_options()
         # реплика короткая: без потолка модель иногда уходила в бесконечный повтор
         # внутри JSON (минуты ожидания, «стена текста»); потолок - по классу длины,
@@ -4320,7 +5048,12 @@ class App(ctk.CTk):
                 lambda: self._group_after_turn({**info, "stage_done": True})):
             return                                     # судья думает / автопауза этапа
         g["chain_left"] -= 1
+        g["done"] += 1
+        self._group_apply_limit()
         r = self._group_roster()
+        left = group_chat.back_tick(self._group_back_names(r), info["speaker"], info.get("to", ""))
+        blocks = {n: b for b, n, _o in r["in_scene"]} | {r["hero"]: "protagonist"}
+        self._group_back = {blocks[n]: k for n, k in left.items()}
         kind, who = group_chat.after_char(info["speaker"], info.get("to", ""),
                                           r["active"], r["hero"], g["queue"],
                                           self.history, hero_muted=r["hero_muted"])
@@ -4351,7 +5084,7 @@ class App(ctk.CTk):
     # у конца запроса - короткое напоминание о текущем; после каждой реплики
     # персонажа («Диалог», «Группа») - счётчик и, если надо, скрытый запрос «судье».
     def _stage_fix(self):
-        scn = self.active.get("scenario")
+        scn = self._stage_scn()
         n = len(getattr(scn, "stages", []) or [])
         self._stage = scenario_stages.clean_state(self._stage, n, len(self.history))
 
@@ -4367,7 +5100,7 @@ class App(ctk.CTk):
     def _stage_inject(self, messages, lang):
         """Заметка о текущем этапе у конца запроса (в историю чата не попадает)."""
         scn = self.active.get("scenario")
-        if not scenario_stages.active(scn) or self.mode_value == "chat":
+        if not scenario_stages.active(scn) or self.mode_value in ("chat", "story"):
             return messages
         self._stage_fix()
         return scenario_stages.inject_reminder(
@@ -4377,8 +5110,9 @@ class App(ctk.CTk):
         bar = getattr(self, "_stage_bar", None)
         if bar is None:
             return
-        scn = self.active.get("scenario")
-        if not scenario_stages.active(scn) or self.mode_value == "chat":
+        scn = self._stage_scn()
+        if (not scenario_stages.active(scn) or self.mode_value == "chat"
+                or self.mode_value == "story" and not self._story_parts_var.get()):
             if bar.winfo_manager():
                 bar.pack_forget()
             return
@@ -4395,7 +5129,10 @@ class App(ctk.CTk):
             title = stage["title"] or t("stage_untitled", i=st["idx"] + 1)
             if len(title) > 28:
                 title = title[:27] + "…"
-            if scenario_stages.mode_of(scn) == "replace" and stage["check"]:
+            if self.mode_value == "story":
+                _p, done, g, _total, _w = self._story_numbers(scn)
+                cnt = t("stage_paras_cnt", n=done, need=g["target"])
+            elif scenario_stages.mode_of(scn) == "replace" and stage["check"]:
                 cnt = f"{replies} ({stage['min']}–{stage['max']})"
             else:
                 cnt = f"{replies}/{stage['min']}"
@@ -4406,7 +5143,7 @@ class App(ctk.CTk):
             text=txt, text_color=("#B04A00", "#FFA040") if st["paused"] else ("gray10", "gray90"))
 
     def _stage_apply(self, what):
-        scn = self.active.get("scenario")
+        scn = self._stage_scn()
         if not scenario_stages.active(scn) or what in ("none", "check"):
             self._stage_refresh()
             return
@@ -4475,9 +5212,14 @@ class App(ctk.CTk):
             cont()
 
     def _on_stage_next(self):
-        scn = self.active.get("scenario")
+        scn = self._stage_scn()
         if not scenario_stages.active(scn):
             return
+        if self._sr is not None:                       # рассказ пишется: дальше - после этой части
+            self._sr["skip"] = True
+            self.gen_status.configure(text=t("st_story_skip"))
+            return
+        self._story["missing"], self._story["grace"] = "", 0
         self._stage_fix()
         self._stage_token += 1                         # ответ «судьи» в пути - уже неважен
         if self._stage["done"]:
@@ -4485,9 +5227,10 @@ class App(ctk.CTk):
         self._stage_apply("finish" if self._stage["idx"] >= len(scn.stages) - 1 else "advance")
 
     def _on_stage_back(self):
-        scn = self.active.get("scenario")
-        if not scenario_stages.active(scn):
+        scn = self._stage_scn()
+        if not scenario_stages.active(scn) or self._sr is not None:
             return
+        self._story["missing"], self._story["grace"] = "", 0
         self._stage_fix()
         self._stage_token += 1
         if self._stage["done"]:
@@ -4803,7 +5546,7 @@ class App(ctk.CTk):
             self.token_queue.put(("__COMPRESS_DONE__", None, target, src_len, False))
 
     # ------------------------------------- «Продолжить историю»: пересказ ----
-    def _start_story_recap(self, model, inf):
+    def _start_story_recap(self, model, inf, keep_turns=STORY_RECAP_KEEP_RAW_TURNS):
         """Пересобрать self.story_recap по ходам self.history, ещё не
         учтённым (после self.story_recap_upto) и не входящим в «последние
         STORY_RECAP_KEEP_RAW_TURNS ходов» (те остаются сырыми - см.
@@ -4814,7 +5557,7 @@ class App(ctk.CTk):
         if self.generating or self._rebuilding:
             return
         start_idx = self.story_recap_upto   # фиксируем ДО фонового потока
-        fold_to = max(start_idx, len(self.history) - STORY_RECAP_KEEP_RAW_TURNS * 2)
+        fold_to = max(start_idx, len(self.history) - keep_turns * 2)
         new_entries = list(self.history[start_idx:fold_to])
         if not new_entries:
             return
@@ -4850,6 +5593,7 @@ class App(ctk.CTk):
         total = max(1, len(chunks))
         opts = self._mem_opts(options, 500)
         lang = i18n.get_lang()
+        names = self._mem_names()
         recap = known
         done_entries = 0
         try:
@@ -4858,7 +5602,7 @@ class App(ctk.CTk):
                     break
                 self.token_queue.put(("__STORY_RECAP_PROGRESS__", i, total))
                 text = self._run_hidden(
-                    model, build_segment_summary_messages(recap, chunk, lang=lang),
+                    model, build_segment_summary_messages(recap, chunk, lang=lang, **names),
                     opts, keep_alive,
                     t("log_story_recap_request", model=model, i=i, n=total),
                     t("log_story_recap_response", model=model, i=i, n=total),
@@ -4885,7 +5629,7 @@ class App(ctk.CTk):
                     [{"content": recap}]) > STORY_RECAP_CONSOLIDATE_TOKENS:
                 self.token_queue.put(("__STORY_RECAP_PROGRESS__", total, total))
                 c_text = self._run_hidden(
-                    model, build_consolidation_messages("", [recap], lang=lang),
+                    model, build_consolidation_messages("", [recap], lang=lang, **names),
                     self._mem_opts(options, 900), keep_alive,
                     t("log_story_recap_consolidate_request", model=model),
                     t("log_story_recap_consolidate_response", model=model),
@@ -5249,8 +5993,11 @@ class App(ctk.CTk):
         # Пересобрать память, ЕСЛИ перешли новый N-ходовой рубеж (не
         # каждый ход). Блокируем UI ещё чуть-чуть - это отдельный
         # короткий запрос к той же модели.
+        # «Диалог»: память собирается ПОСЛЕ реплики тихими задачами (quiet.py,
+        # _quiet_kick), «Отправить» её не ждёт. «Группа» - пока по-старому: реплики
+        # цепочки идут подряд, тихого времени между ними нет.
         folded = False
-        if got_reply and digest_window > 0:
+        if got_reply and digest_window > 0 and group is not None:
             folded = self._maybe_update_digest(model, base_options, keep_alive,
                                                digest_window, digest_prompt)
         # Динамическая память персонажа: НЕ в тот же ход, когда только что
@@ -5258,11 +6005,7 @@ class App(ctk.CTk):
         # долгое ожидание) и не после каждой сводки, а когда их накопилось
         # DYN_MIN_NEW (т.е. вдвое реже); при сохранении диалога обновляется
         # независимо от порога (_dyn_flush_worker).
-        if (group is None and got_reply and not stopped and not folded
-                and dyn_char is not None
-                and len(self.dyn_new) >= dynamic_memory.DYN_MIN_NEW):
-            self._dyn_update(model, base_options, keep_alive, dyn_char)
-        elif group is not None and got_reply and not stopped and not folded:
+        if group is not None and got_reply and not stopped and not folded:
             # «Группа»: у каждого персонажа своя очередь; за реплику обновляем
             # ОДНОГО - у кого накопилось больше (так обновления чередуются)
             ready = [(c, q) for c, q in group["targets"]
@@ -5359,6 +6102,15 @@ class App(ctk.CTk):
         self.log_queue.put(self._fmt_log_entry(resp_title, result or t("log_empty")))
         return result
 
+    def _mem_names(self) -> dict:
+        """Имена для запросов памяти: hero - главный герой (пусто, если не
+        задан), character - собеседник, только «Диалог» (в «Группе» реплики
+        подписаны сами, в «Истории» роли не про персонажей)."""
+        def name(block):
+            return (getattr(self.active.get(block), "name", "") or "").strip()
+        return {"hero": name("protagonist"),
+                "character": name("character") if self.mode_value == "dialogue" else ""}
+
     def _fold_segment(self, model, seg, a, b, options, keep_alive, digest_prompt,
                       quiet=False, dyn=True):
         """Сжать ОДИН сегмент истории (`seg` = history[a:b]) в сводку, добавить
@@ -5368,15 +6120,17 @@ class App(ctk.CTk):
         if not quiet:
             self.token_queue.put("__MEMORY_BUILDING__")
         ta, tb = a // 2 + 1, b // 2
+        names = self._mem_names()
         msgs = build_segment_summary_messages(
             self._render_memory(), seg, system_prompt=digest_prompt,
-            lang=i18n.get_lang())
+            lang=i18n.get_lang(), clothes=self._wd_clothes, **names)
         text = self._run_hidden(
             model, msgs, self._mem_opts(options, 500), keep_alive,
             t("log_mem_seg_request", model=model, a=ta, b=tb),
             t("log_mem_seg_response", model=model, a=ta, b=tb))
         got = bool((text or "").strip())
-        summary = (text or "").strip() or t("mem_segment_stub", a=ta, b=tb)
+        summary = (self._wd_check_summary((text or "").strip(), self._wd_mem_state)
+                   or t("mem_segment_stub", a=ta, b=tb))
         self.mem_segments.append(summary)
         if got and dyn:
             # новая сводка ждёт обработки в динамической памяти персонажа
@@ -5390,7 +6144,7 @@ class App(ctk.CTk):
             c_text = self._run_hidden(
                 model,
                 build_consolidation_messages(self.mem_head, [overflow],
-                                             lang=i18n.get_lang()),
+                                             lang=i18n.get_lang(), **names),
                 self._mem_opts(options, 900), keep_alive,
                 t("log_mem_consolidate_request", model=model),
                 t("log_mem_consolidate_response", model=model))
@@ -5427,6 +6181,8 @@ class App(ctk.CTk):
     def _rebuild_digest(self):
         if self.generating or self._rebuilding:
             return
+        self._quiet_reset()
+        self._wd_mem_clothes()
         model = self._model_for()
         if self._no_model(model):
             messagebox.showwarning(t("memory_title"), t("pick_model_msg"))
@@ -5517,10 +6273,15 @@ class App(ctk.CTk):
                     self._set_generating(False)
                     self._append_chat("\n")
                     self._end_turn()                 # ход с аватаркой закончен
+                    if self._q_reply_ok:             # «Диалог»: реплика готова - тихие задачи
+                        model_ok, self._q_reply_ok = self._q_reply_ok, None
+                        self._quiet_kick(model_ok)
+                    if self._sr is not None:         # «История» по частям: следующий шаг
+                        self._story_after_part()
                 elif item == "__THINKING__":
                     self.gen_status.configure(text=t("st_think"))
                 elif item == "__ANSWERING__":
-                    self.gen_status.configure(text=t("st_answer"))
+                    self.gen_status.configure(text=self._sr["status"] if self._sr else t("st_answer"))
                 elif item == "__MEMORY_BUILDING__":
                     self.gen_status.configure(text=t("st_memory"))
                 elif item == "__MEMORY__":
@@ -5593,6 +6354,9 @@ class App(ctk.CTk):
                         b.configure(state="normal")
                     self.stop_btn.configure(state="disabled")
                     self.gen_status.configure(text="")
+                    sr_on = self._sr is not None
+                    if sr_on and (recap is None or stopped):
+                        self._story_end("")
                     if recap is None:
                         self._append_chat(t("story_recap_fail_note"))
                         messagebox.showwarning(t("story_recap_fail_title"),
@@ -5610,6 +6374,8 @@ class App(ctk.CTk):
                             # остановились: НЕ продолжаем автоматически в
                             # генерацию, иначе «Стоп» ничего бы не стопал
                             self._append_chat(t("story_recap_stopped_note"))
+                        elif sr_on:
+                            self._story_step()
                         else:
                             self.after(60, self._on_send)
                 elif item == "__DYN_BUILDING__":
@@ -5643,6 +6409,15 @@ class App(ctk.CTk):
                 elif isinstance(item, tuple) and item and item[0] == "__REPLY_OK__":
                     if self.mode_value == "dialogue":
                         self._stage_tick(item[1], None)
+                        self._q_reply_ok = item[1]          # тихие задачи - после __DONE__
+                    elif self._sr is not None:
+                        self._story_part_ok()
+                elif isinstance(item, tuple) and item and item[0] == "__STORY_HIDDEN__":
+                    self._story_hidden_done(*item[1:])
+                elif isinstance(item, tuple) and item and item[0] == "__QUIET__":
+                    self._quiet_done(*item[1:])
+                elif isinstance(item, tuple) and item and item[0] == "__WD_SUGGEST__":
+                    self._wd_suggest_done(*item[1:])
                 elif isinstance(item, tuple) and item and item[0] == "__STAGE_JUDGE__":
                     self._stage_judge_done(item[1], item[2])
                 elif isinstance(item, tuple) and item and item[0] == "__GROUP_TURN__":
@@ -5650,6 +6425,9 @@ class App(ctk.CTk):
                     self._append_chat("\n")
                     self._end_turn()
                     self._group_after_turn(item[1])
+                    # учёт одежды - когда цепочка реплик закончилась (иначе мешал бы следующей)
+                    if item[1].get("ok") and not self._group_running():
+                        self._quiet_kick(item[1].get("model") or self._model_for())
                 elif isinstance(item, tuple) and item and item[0] == "__RETRY_THINK__":
                     _, i, n, secs, no_think = item
                     self.gen_status.configure(

@@ -50,7 +50,7 @@ class BenchUI(ctk.CTk):
         self.pause_event = threading.Event()
         self.cfg = bench.load_cfg()
         self.installed = set(client.installed())
-        self.keys = [k for k, _ in ps.MODELS]
+        self.keys = ps.visible_keys(self.installed)     # удалённые модели не показываем
         self.titles = {k: ps.TITLES.get(k, k) for k in self.keys}
 
         self.grid_columnconfigure(0, weight=0)
@@ -169,6 +169,10 @@ class BenchUI(ctk.CTk):
         self.redo = tk.BooleanVar(value=False)
         ctk.CTkCheckBox(left, text="Перепройти заново (стереть прошлые результаты выбранных наборов)",
                         variable=self.redo).grid(row=r, column=0, columnspan=2, sticky="w")
+        r += 1
+        self.repeat = tk.BooleanVar(value=False)
+        ctk.CTkCheckBox(left, text="Ещё один прогон с другой удачей (прошлые результаты сохранить)",
+                        variable=self.repeat).grid(row=r, column=0, columnspan=2, sticky="w", pady=(4, 0))
         r += 1
 
     # ------------------------------------------------------------ правая колонка
@@ -354,12 +358,30 @@ class BenchUI(ctk.CTk):
             sets[ps.custom_name(opts)] = {**opts, **ps.COMMON, "num_ctx": num_ctx}
         if not sets:
             raise ValueError("Отметьте хотя бы один набор параметров")
+        preload = self.pre_labels[self.pre_var.get()]
+        if self.repeat.get():
+            phase = bench.Bench.phase_name("full", True, preload,
+                                         self.own_prompt.get() and bool(self.cfg.get("digest_prompt")))
+            sets = ps.repeat_sets(sets, lambda name: self._run_done(key, phase, name))
         return {"key": key, "sets": sets, "scenario": "full", "memory": True, "then_full": False,
                 "digest_window": digest, "think_timeout": think_t,
-                "preload": self.pre_labels[self.pre_var.get()], "own_prompt": self.own_prompt.get()}
+                "preload": preload, "own_prompt": self.own_prompt.get()}
+
+    @staticmethod
+    def _run_done(key, phase, name):
+        try:
+            with open(os.path.join(bench.RESULTS, "runs", f"{key}__{phase}__{name}.json"),
+                      encoding="utf-8") as f:
+                return json.load(f).get("status") == "done"
+        except (OSError, ValueError):
+            return False
 
     def _start(self):
         if self.worker and self.worker.is_alive():
+            return
+        if self.redo.get() and self.repeat.get():
+            messagebox.showwarning("Проверьте настройки", "Выберите что-то одно: «Перепройти заново» "
+                                   "стирает прошлые результаты, «Ещё один прогон» их сохраняет.")
             return
         try:
             plan = self._plan()
@@ -449,6 +471,7 @@ class BenchUI(ctk.CTk):
                     self.status.configure(text=f"{st} за {fmt_time(time.time() - self.t_start)}{best}")
                     if res.get("status") == "done":
                         self.bar.set(1)
+                        self.repeat.set(False)
                     self._on_model()
         except queue.Empty:
             pass

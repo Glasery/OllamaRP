@@ -29,6 +29,10 @@ MANUAL_CHAIN = 3               # реплик подряд после репли
 AUTO_TURNS_DEFAULT = 20        # лимит реплик одного запуска автодиалога
 AUTO_TURNS_MIN = 1
 AUTO_TURNS_MAX = 200
+# Участника разглушили посреди разговора: сам по себе снятый запрет ничего не меняет -
+# модель продолжает стенограмму, где к нему давно не обращаются. Поэтому говорим прямо.
+BACK_PUSH = 2                  # столько реплик его не замечают - просим обратиться к нему уже прямо
+BACK_MAX = 8                   # столько реплик всего напоминаем, потом отстаём
 
 # Ограничения длины реплики. Без них модель иногда уходила в бесконечный повтор
 # ВНУТРИ JSON-поля (структурированный ответ копится и показывается только в конце):
@@ -85,6 +89,37 @@ def clamp_turns(v) -> int:
     if isinstance(v, bool) or not isinstance(v, (int, float)):
         return AUTO_TURNS_DEFAULT
     return max(AUTO_TURNS_MIN, min(AUTO_TURNS_MAX, int(v)))
+
+
+def typed_turns(v):
+    """Число из поля «Лимит реплик», если оно там сейчас есть (зажатое в границы),
+    иначе None: поле стёрли и ещё не дописали."""
+    return clamp_turns(v) if str(v or "").strip().lstrip("-").isdigit() else None
+
+
+def back_tick(back: dict, speaker: str, to: str) -> dict:
+    """Реплика персонажа сказана -> обновить {имя вернувшегося: сколько реплик его не
+    замечают}. Заговорил сам / к нему обратились / напоминали BACK_MAX раз - убираем."""
+    return {n: k + 1 for n, k in (back or {}).items()
+            if not same(n, speaker) and not same(n, to) and k + 1 < BACK_MAX}
+
+
+def back_text(back: dict, speaker: str, lang: str = "ru") -> str:
+    """Напоминание в конце запроса: кто вернулся в разговор ("" - никто)."""
+    en, out = _is_en(lang), []
+    for name, k in (back or {}).items():
+        if same(name, speaker):
+            continue
+        if en:
+            out.append(f"{name} is back in the conversation: listens and can answer again. " + (
+                f"Nobody has spoken to {name} yet - address this line to {name} (To = {name})."
+                if k >= BACK_PUSH else f"If it fits the moment, address {name}."))
+        else:
+            out.append(f"{name} снова участвует в разговоре: слушает и может ответить. " + (
+                f"До сих пор никто не сказал этому участнику ни слова - обратись в этой "
+                f"реплике именно к нему (To = {name})."
+                if k >= BACK_PUSH else "Если это уместно сейчас, обратись к этому участнику."))
+    return " ".join(out)
 
 
 def _norm(name) -> str:
@@ -253,12 +288,13 @@ def pick_length(entries: list, speaker: str, rng=None, avg=REPLY_LEN_DEFAULT) ->
 
 def directive(speaker: str, hero: str = "", lang: str = "ru", *, first: bool = False,
               addressed: bool = False, hero_skipped: bool = False,
-              hero_muted: bool = False,
+              hero_muted: bool = False, back: dict = None,
               length: str = "", avg=REPLY_LEN_DEFAULT) -> str:
     """Что сказать модели В КОНЦЕ запроса: чей ход. `first` - сцена только
     начинается; `addressed` - последняя реплика адресована говорящему;
-    `hero_skipped` - к герою обратились, а он промолчал; `length` - класс
-    длины реплики (см. pick_length; "" - без указания)."""
+    `hero_skipped` - к герою обратились, а он промолчал; `back` - кого недавно
+    разглушили (см. back_text); `length` - класс длины реплики (см. pick_length;
+    "" - без указания)."""
     en = _is_en(lang)
     parts = []
     if en:
@@ -293,15 +329,14 @@ def directive(speaker: str, hero: str = "", lang: str = "ru", *, first: bool = F
                          "к нему, разговаривай с персонажами сцены.")
         elif hero_skipped and hero:
             parts.append(f"{hero} не ответил и молчит.")
-    lt = length_text(length, lang, avg)
-    if lt:
-        parts.append(lt)
+    parts += [x for x in (back_text(back, speaker, lang), length_text(length, lang, avg)) if x]
     return " ".join(parts)
 
 
 def build_user_message(entries: list, speaker: str, hero: str = "", lang: str = "ru", *,
                        hero_skipped: bool = False, length: str = "",
-                       avg=REPLY_LEN_DEFAULT, hero_muted: bool = False) -> str:
+                       avg=REPLY_LEN_DEFAULT, hero_muted: bool = False,
+                       back: dict = None) -> str:
     """Единственное user-сообщение запроса: стенограмма + директива «чей ход»
     (+ длина реплики, если задан класс `length`)."""
     en = _is_en(lang)
@@ -311,7 +346,7 @@ def build_user_message(entries: list, speaker: str, hero: str = "", lang: str = 
             else "Стенограмма сцены (последние реплики):")
     return (f"{head}\n{transcript(entries, lang)}\n\n"
             + directive(speaker, hero, lang, first=not entries, addressed=addressed,
-                        hero_skipped=hero_skipped, hero_muted=hero_muted,
+                        hero_skipped=hero_skipped, hero_muted=hero_muted, back=back,
                         length=length, avg=avg))
 
 

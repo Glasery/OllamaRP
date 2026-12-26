@@ -253,9 +253,10 @@ class DialogueSession:
 
     def _fold_segment(self, seg, a, b, options):
         ta, tb = a // 2 + 1, b // 2
+        names = {"hero": self.protagonist.name or "", "character": self.character.name or ""}
         msgs = build_segment_summary_messages(self._render_memory(), seg,
                                               system_prompt=self.cfg.get("digest_prompt", ""),
-                                              lang=LANG)
+                                              lang=LANG, **names)
         text, ev = self._run_hidden(f"segment {ta}-{tb}", msgs, self._mem_opts(options, 500))
         ev["source"] = "\n".join(m["content"] for m in seg)       # что надо было пересказать
         events = [ev]
@@ -268,7 +269,7 @@ class DialogueSession:
         while len(self.mem_segments) > gui.MEM_SEGMENTS_KEEP:
             overflow = self.mem_segments[0]
             c_text, cev = self._run_hidden(
-                "consolidate", build_consolidation_messages(self.mem_head, [overflow], lang=LANG),
+                "consolidate", build_consolidation_messages(self.mem_head, [overflow], lang=LANG, **names),
                 self._mem_opts(options, 900))
             events.append(cev)
             cev["source"] = (self.mem_head + "\n\n" + overflow).strip()

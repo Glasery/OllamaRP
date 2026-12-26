@@ -21,3 +21,8 @@ tools/*.png
 
 # картинки и снимки сцен стенда SD
 tools/sd_bench/results/
+
+# записи прогонов (диалоги моделей) и журналы - только на своём компьютере
+tools/*_results.json
+tools/night/*.json
+tools/night/night_log.txt

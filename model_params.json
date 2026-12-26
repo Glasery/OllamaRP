@@ -74,6 +74,75 @@
    "think_lock": true,
    "think_note": "модель думает всегда (план на англ. 30-90 с), шаблон и Ollama этого не отмечают; think=false принимает (проверено 2026-12-16: 4 с вместо 29 с)"
   },
+  "hf.co/ReadyArt/Omega-Arsenal-12B-GGUF:Q4_K_M": {
+   "name": "Omega-Arsenal-12B Q4 (без размышлений)",
+   "key": "arsenal_q4",
+   "verified": true,
+   "source": "параметры Q5_K_M (стенд 2026-12-16); с ними Q4 сверена с Q5 на 10 ситуациях 2026-12-19 (tools/arsenal_quant_test.py)",
+   "params": {
+    "temperature": 1.5,
+    "top_p": 0.65,
+    "top_k": 40,
+    "min_p": 0.08,
+    "repeat_penalty": 1.05,
+    "repeat_last_n": 64
+   },
+   "think": false,
+   "think_lock": true,
+   "think_note": "как у Q5_K_M: без think=false модель думает перед каждым ответом"
+  },
+  "hf.co/mradermacher/Omega-Arsenal-26B-A4B-Final-i1-GGUF:Q4_K_M": {
+   "name": "Omega-Arsenal-26B-A4B Q4 (без размышлений)",
+   "key": "arsenal_26b",
+   "verified": false,
+   "source": "параметры Arsenal 12B Q5_K_M (набор user); своего прогона на стенде ещё нет",
+   "params": {
+    "temperature": 1.5,
+    "top_p": 0.65,
+    "top_k": 40,
+    "min_p": 0.08,
+    "repeat_penalty": 1.05,
+    "repeat_last_n": 64
+   },
+   "think": false,
+   "think_lock": true,
+   "think_note": "как у Arsenal 12B (тоже Gemma 4)"
+  },
+  "hf.co/mradermacher/Omega-Arsenal-26B-A4B-Final-i1-GGUF:Q6_K": {
+   "name": "Omega-Arsenal-26B-A4B Q6 (без размышлений)",
+   "key": "arsenal_26b_q6",
+   "verified": true,
+   "source": "стенд 2026-12-20: набор «presence» (баллы 12.96, 13.5, 13.73, 13.35; два последних - на новых промптах памяти, 5 из 5 вопросов на память); у «user» 13.45, 13.2, 10.96 и 13.44 (последний - на новых промптах памяти, тоже 5 из 5)",
+   "params": {
+    "temperature": 0.8,
+    "top_p": 0.92,
+    "top_k": 40,
+    "min_p": 0.08,
+    "repeat_penalty": 1.03,
+    "repeat_last_n": 512,
+    "presence_penalty": 0.3
+   },
+   "think": false,
+   "think_lock": true,
+   "think_note": "как у Arsenal 12B (тоже Gemma 4)"
+  },
+  "hf.co/mradermacher/Orion-26B-A4B-v1.1-i1-GGUF:Q6_K": {
+   "name": "Orion-26B-A4B v1.1 Q6 (без размышлений)",
+   "key": "orion_26b_q6",
+   "verified": true,
+   "source": "стенд 2026-12-20/21, по одному прогону: набор «default» 11.43 (2 балла сняты ошибочно, честно 13.43), «presence» 10.05 (честно 12.05), «card» 8.42; «cold» 13.67 не взят - пользователю не понравился (предсказуемо, речь короткая)",
+   "params": {
+    "temperature": 0.75,
+    "top_p": 0.9,
+    "top_k": 40,
+    "min_p": 0.08,
+    "repeat_penalty": 1.05,
+    "repeat_last_n": 64
+   },
+   "think": false,
+   "think_lock": true,
+   "think_note": "как у Arsenal 26B (тоже Gemma 4)"
+  },
   "hf.co/limloop/MN-12B-Faun-RP-RU-GGUF:Q5_K_M": {
    "name": "MN-12B-Faun-RP-RU",
    "key": "faun",

@@ -59,8 +59,13 @@ app._emotes_mode = "all"; KS.emote_tags = {}; say("Три."); check("подпи�
 KS.emote_tags = {names[1]: "anger", names[2]: "joy"}
 
 # 3) память собирается после эмоции
-setw("digest_window", "1"); HIDDEN.clear(); n = len(EMO); say("Четыре."); say("Пять."); pump(lambda: not app.generating, 200)
-check("запрос эмоции - раньше запроса памяти", "seg" in HIDDEN and len(EMO) == n + 2 and EMO[n]["hid"] == 0, (HIDDEN, [e["hid"] for e in EMO[n:]]))
+# Сразу после включения «каждый ход» память отстаёт на много сводок и догоняется
+# ПЕРЕД репликой (так задумано) - поэтому сначала даём ей догнать, а порядок
+# проверяем на обычном ходе: эмоция, потом сборка памяти в фоне.
+quiet_idle = lambda: not app.generating and (app._q_thread is None or not app._q_thread.is_alive())
+setw("digest_window", "1"); say("Четыре."); pump(quiet_idle, 600); pump(None, 10)
+HIDDEN.clear(); n = len(EMO); say("Пять."); pump(quiet_idle, 600); pump(None, 10)
+check("запрос эмоции - раньше запроса памяти", "seg" in HIDDEN and len(EMO) == n + 1 and EMO[n]["hid"] == 0, (HIDDEN, [e["hid"] for e in EMO[n:]]))
 setw("digest_window", "0")
 
 # 4) «Группа»: подписи только у Ксаны

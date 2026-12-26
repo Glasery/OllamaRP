@@ -64,9 +64,9 @@ class H(BaseHTTPRequestHandler):
             self._chunks([{"message": {"content": body}, "done": False}, {"done": True}], delay=DELAY["v"]); return
         if "important_changes" in sysm:
             HIDDEN.append("dyn"); HT.append(len(REQS))
-            obj = {"important_changes": True, "relationships": ["изменилось"], "appearance": [], "personality": [], "key_events": ["событие"], "recent_events": ["недавнее"], "remove": []}
+            obj = {"important_changes": True, "relationships": ["изменилось"], "character": [], "key_events": ["событие"], "remove": []}
             self._chunks([{"message": {"content": json.dumps(obj, ensure_ascii=False)}, "done": False}, {"done": True}]); return
-        if "КУСОК недавних" in sysm:
+        if "Выпиши из нового куска" in sysm:
             HIDDEN.append("seg"); HT.append(len(REQS)); self._chunks([{"message": {"content": "Сводка: поговорили."}, "done": False}, {"done": True}]); return
         if "долговременную память" in sysm:
             HIDDEN.append("cons"); HT.append(len(REQS)); self._chunks([{"message": {"content": "уплотнено"}, "done": False}, {"done": True}]); return
@@ -81,6 +81,9 @@ import gui, sessions_ui, preset_ui
 from storage import PresetStore
 from models import Character, Protagonist
 import dynamic_memory as dm, group_chat as gc
+# сборщик мусора мог удалить tkinter.Font в рабочем потоке; без mainloop() (окно крутим
+# сами в pump) такой вызов Tcl ждёт секунды и подвешивал запрос - в приложении этого нет
+__import__("gc").disable()
 tmp = Path(tempfile.mkdtemp()); gui.PresetStore = lambda: PresetStore(tmp)
 MSG = []
 for mod in (gui, sessions_ui, preset_ui):

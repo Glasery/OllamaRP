@@ -45,6 +45,59 @@ _UI = {
     "faq": {"ru": "FAQ", "en": "FAQ"},
     "download_models": {"ru": "Скачать модели", "en": "Download models"},
     "open_cmd": {"ru": "Запустить cmd", "en": "Open cmd"},
+    # окно «Скачать модели» (model_catalog_ui.py)
+    "mc_broken": {"ru": "связь с Ollama прервалась. Проверьте, что она запущена, и нажмите «Скачать» "
+                        "ещё раз: скачивание продолжится с того же места.",
+                  "en": "the connection to Ollama was lost. Check that it is running and press Download "
+                        "again: it will continue from the same place."},
+    "mc_title": {"ru": "Проверенные модели",
+                 "en": "Tested models"},
+    "mc_intro": {"ru": "Эти модели проверены на длинном ролевом диалоге (40 реплик, русский язык). Скорость измерена на RTX 3080 10 ГБ и 32 ГБ ОЗУ, на другом компьютере она будет иной.",
+                 "en": "These models were tested on a long roleplay dialogue (40 turns, in Russian). Speed was measured on an RTX 3080 10 GB with 32 GB of RAM; it will differ on another computer."},
+    "mc_group_best": {"ru": "Советуем",
+                      "en": "Recommended"},
+    "mc_group_ok": {"ru": "Можно попробовать",
+                    "en": "Worth a try"},
+    "mc_group_bad": {"ru": "Проверены, но не советуем",
+                     "en": "Tested, not recommended"},
+    "mc_size": {"ru": "{gb} ГБ",
+                "en": "{gb} GB"},
+    "mc_reply": {"ru": "Ответ ≈{s} с",
+                 "en": "Reply ≈{s} s"},
+    "mc_tps": {"ru": "{n} токенов/с",
+               "en": "{n} tokens/s"},
+    "mc_memory": {"ru": "сборка памяти {s} с за 40 реплик",
+                  "en": "memory building {s} s per 40 turns"},
+    "mc_ram": {"ru": "в работе занимает {gb} ГБ",
+               "en": "uses {gb} GB when running"},
+    "mc_download": {"ru": "Скачать",
+                    "en": "Download"},
+    "mc_stop": {"ru": "Остановить",
+                "en": "Stop"},
+    "mc_installed": {"ru": "✓ Установлена",
+                     "en": "✓ Installed"},
+    "mc_page": {"ru": "Страница модели",
+                "en": "Model page"},
+    "mc_library": {"ru": "Другие модели (сайт Ollama)",
+                   "en": "Other models (Ollama site)"},
+    "mc_free": {"ru": "Свободно на диске: {gb} ГБ",
+                "en": "Free disk space: {gb} GB"},
+    "mc_confirm": {"ru": "Скачать {name} ({gb} ГБ)?",
+                   "en": "Download {name} ({gb} GB)?"},
+    "mc_no_space": {"ru": "Не хватает места на диске: модель занимает {gb} ГБ, свободно {free} ГБ.",
+                    "en": "Not enough disk space: the model takes {gb} GB, {free} GB is free."},
+    "mc_starting": {"ru": "Начинаю скачивание…",
+                    "en": "Starting the download…"},
+    "mc_progress": {"ru": "Скачано {pct}%: {done} из {total} ГБ. Окно можно закрыть.",
+                    "en": "{pct}% downloaded: {done} of {total} GB. You can close this window."},
+    "mc_checking": {"ru": "Проверяю файл, это может занять пару минут…",
+                    "en": "Checking the file, this may take a couple of minutes…"},
+    "mc_stopping": {"ru": "Останавливаю…",
+                    "en": "Stopping…"},
+    "mc_stopped": {"ru": "Остановлено. Нажмите «Скачать», чтобы продолжить с того же места.",
+                   "en": "Stopped. Press Download to continue from the same place."},
+    "mc_error": {"ru": "Не скачалось: {err}",
+                 "en": "Download failed: {err}"},
     "cheatsheet_title": {"ru": "Шпаргалка по командам Ollama",
                          "en": "Ollama command cheat sheet"},
     "cmd_failed_title": {"ru": "Командная строка", "en": "Command line"},
@@ -186,6 +239,40 @@ _UI = {
     "group_turns_label": {"ru": "Лимит реплик автодиалога", "en": "Auto-dialogue line limit"},
     "group_len_label": {"ru": "Средняя длина реплики", "en": "Average line length"},
     "group_len_value": {"ru": "~{n} симв.", "en": "~{n} chars"},
+    # тихие задачи
+    "st_quiet_memory": {"ru": "Память собирается в фоне…", "en": "Memory is being built in the background…"},
+    "st_quiet_dyn": {"ru": "Память персонажа обновляется в фоне…",
+                     "en": "Character memory is being updated in the background…"},
+    # «Кто во что одет»
+    "wd_track": {"ru": "Следить за одеждой", "en": "Track clothes"},
+    "emo_track": {"ru": "Следить за эмоциями (эмотикон по эмоции реплики)",
+                  "en": "Track emotions (emoticon by the emotion of the line)"},
+    "wd_show": {"ru": "▸ Одежда", "en": "▸ Clothes"},
+    "wd_hide": {"ru": "▾ Скрыть", "en": "▾ Hide"},
+    "wd_suggest": {"ru": "Предложить по сценарию", "en": "Suggest from the scenario"},
+    "wd_suggesting": {"ru": "Подбираю…", "en": "Thinking…"},
+    "wd_help": {
+        "ru": "Кто во что одет - вещи через запятую в поле каждого человека. Сюда же - украшения и "
+              "всё, что закреплено или вставлено. Модель видит список в каждом запросе и раз в 3 "
+              "реплики сама его обновляет (после реплики, ждать не нужно). Можно править в любой "
+              "момент; список хранится с диалогом, «Очистить» возвращает его к началу.",
+        "en": "Who wears what - items separated by commas in each person's field. Jewellery and anything "
+              "fastened or inserted go here too. The model sees the list in every request and "
+              "updates it itself every 3 lines (after the line, no waiting). Edit it any time; "
+              "the list is saved with the dialogue, “Clear” returns it to the start."},
+    "wd_title": {"ru": "Одежда", "en": "Clothes"},
+    "wd_no_names": {"ru": "Сначала выберите героя и персонажа на сцене.",
+                    "en": "Choose the hero and the character on the scene first."},
+    "wd_replace_q": {"ru": "Заменить текущий список одежды новым?",
+                     "en": "Replace the current clothes list with a new one?"},
+    "wd_suggest_fail": {"ru": "Модель не предложила одежду. Попробуйте ещё раз или впишите сами.",
+                        "en": "The model did not suggest clothes. Try again or type them yourself."},
+    "log_wd_req": {"ru": "ОДЕЖДА: запрос учёта", "en": "CLOTHES: tracking request"},
+    "log_wd_resp": {"ru": "ОДЕЖДА: ответ учёта", "en": "CLOTHES: tracking reply"},
+    "log_wd_mem_drop": {"ru": "ОДЕЖДА: из сводки памяти вычеркнуто (снятая вещь «на ней»)",
+                        "en": "CLOTHES: removed from the memory summary (a removed item “worn”)"},
+    "log_wd_sug_req": {"ru": "ОДЕЖДА: запрос начальной одежды", "en": "CLOTHES: starting clothes request"},
+    "log_wd_sug_resp": {"ru": "ОДЕЖДА: начальная одежда", "en": "CLOTHES: starting clothes"},
     "group_len_help": {
         "ru": "Сколько в среднем говорит персонаж за реплику (символов речи). Длина всё равно "
               "меняется от хода к ходу: короткая / средняя / развёрнутая реплика, на короткую "
@@ -283,6 +370,50 @@ _UI = {
         "en": "A new stage replaces the previous one: the model sees only the current one. It "
               "moves on after a number of replies or when a condition is met (checked by a short "
               "hidden request; the character does not see the condition, so it won't rush to it)."},
+    # «История» по частям (story_run)
+    "story_parts": {"ru": "Писать по частям, с проверками", "en": "Write in parts, with checks"},
+    "stage_paras_cnt": {"ru": "абзацев {n}/{need}", "en": "paragraphs {n}/{need}"},
+    "story_few_paras": {"ru": "абзацев {n} из {need}", "en": "paragraphs {n} of {need}"},
+    "stg_view_label": {"ru": "Настройки для:", "en": "Settings for:"},
+    "stg_view_dialogue": {"ru": "Диалог и Группа", "en": "Dialogue and Group"},
+    "stg_view_story": {"ru": "История", "en": "Story"},
+    "stg_hint_story": {
+        "ru": "Рассказ пишется по этапам. После каждого ответа модели считаются абзацы этапа и "
+              "проверяется, всё ли произошло. Не хватает — ещё один запрос на продолжение, и так до "
+              "«Макс. дописываний». Пустое поле — приложение решает само по «Размеру истории».",
+        "en": "The story is written stage by stage. After every model reply the paragraphs of the stage "
+              "are counted and the events are checked. If something is missing, one more request "
+              "continues the text, up to “Max. extra requests”. An empty field means the app decides "
+              "by itself from “Story length”."},
+    "stg_paras": {"ru": "Минимум абзацев:", "en": "Min. paragraphs:"},
+    "stg_regen": {"ru": "Макс. дописываний:", "en": "Max. extra requests:"},
+    "stg_auto": {"ru": "авто", "en": "auto"},
+    "stg_check_story": {"ru": "Проверять события и условие", "en": "Check the events and the condition"},
+    "stg_onmax_story": {"ru": "Если дописывания кончились, а этап не выполнен:",
+                        "en": "If extra requests ran out and the stage is not done:"},
+    "stg_cond_story": {"ru": "Что должно случиться к концу этапа", "en": "What must happen by the end of the stage"},
+    "st_story_plan": {"ru": "🗺 составляю план истории…", "en": "🗺 planning the story…"},
+    "st_story_part": {"ru": "✍ этап {i}/{n}, часть {p} · абзацев {w} из ~{total}",
+                      "en": "✍ stage {i}/{n}, part {p} · paragraphs {w} of ~{total}"},
+    "st_story_judge": {"ru": "⚖ проверяю, всё ли из этапа написано…",
+                       "en": "⚖ checking the stage is fully written…"},
+    "st_story_skip": {"ru": "➜ после этой части — следующий этап", "en": "➜ next stage after this part"},
+    "st_story_done": {"ru": "✔ история закончена", "en": "✔ the story is finished"},
+    "story_pause": {
+        "ru": "[Пауза: этап не выполнен. Не хватает: {what}. Впишите указание и нажмите "
+              "«Продолжить историю» или «Дальше ▶».]",
+        "en": "[Paused: the stage is not done. Missing: {what}. Type a direction and press "
+              "“Continue story”, or press “Next ▶”.]"},
+    "story_repeat_err": {
+        "ru": "[Модель повторяет уже написанное. Впишите указание, что должно случиться, и нажмите "
+              "«Продолжить историю».]",
+        "en": "[The model keeps repeating itself. Type what should happen next and press “Continue story”.]"},
+    "story_net_err": {"ru": "[Не удалось составить план: Ollama не ответила. Попробуйте ещё раз.]",
+                      "en": "[Could not make a plan: Ollama did not answer. Try again.]"},
+    "log_story_plan_req": {"ru": "ИСТОРИЯ: план - запрос", "en": "STORY: plan - request"},
+    "log_story_plan_resp": {"ru": "ИСТОРИЯ: план - ответ", "en": "STORY: plan - response"},
+    "log_story_judge_req": {"ru": "ИСТОРИЯ: проверка этапа - запрос", "en": "STORY: stage check - request"},
+    "log_story_judge_resp": {"ru": "ИСТОРИЯ: проверка этапа - ответ", "en": "STORY: stage check - response"},
     "stg_n": {"ru": "Этап {i}", "en": "Stage {i}"},
     "stg_title": {"ru": "Название", "en": "Title"},
     "stg_desc": {"ru": "Что происходит (это видит модель)", "en": "What happens (the model sees this)"},
@@ -436,16 +567,16 @@ _UI = {
         "ru": "Персонаж запоминает самое важное между диалогами (только собеседник, не герой). "
               "Выкл — память не используется; Чтение — идёт в промпт персонажа, но не обновляется "
               "(можно пробовать сцену, не засоряя память); Обновление — читается и обновляется. "
-              "Приложение само обновляет память по ходу диалога, держа пять разделов: изменения "
-              "отношений, внешности, характера, важные события и недавние события. Опирается на "
+              "Приложение само обновляет память по ходу диалога, держа три раздела: отношения, "
+              "изменения персонажа, важные события и факты. Опирается на "
               "память диалога (в Settings «Размер истории» больше 0). Предел размера (в Settings) — "
               "дальше память не растёт. Текст можно править руками (заголовки «### ...» разделов "
               "лучше сохранять). «Очистить» и промпт применятся после «Сохранить».",
         "en": "The character remembers what matters between dialogues (companions only, not the hero). "
               "Off — the memory is not used; Read — it goes into the character's prompt but is not "
               "updated (try a scene without polluting the memory); Update — it is read and updated. "
-              "The app updates it during the dialogue, keeping five sections: relationship, "
-              "appearance and personality changes, key events and recent events. Relies on the "
+              "The app updates it during the dialogue, keeping three sections: "
+              "relationships, character changes, key events and facts. Relies on the "
               "dialogue memory (Settings “History size” above 0). The size limit (in Settings) — "
               "it never grows beyond. You can edit the text by hand (better keep the “### ...” "
               "section headings). “Clear” and the prompt take effect after “Save”."},
@@ -456,12 +587,12 @@ _UI = {
     "dyn_prompt_dlg_help": {
         "ru": "Правила, по которым модель ведёт динамическую память ЭТОГО персонажа "
               "(какие разделы и что в них записывать, насколько кратко). Формат ответа "
-              "(JSON с пятью разделами) добавляется автоматически и здесь не правится. "
+              "(JSON с тремя разделами) добавляется автоматически и здесь не правится. "
               "{limit} подставится предел размера. «Сбросить к стандартному» — вернуть "
               "встроенные правила. Применится после «Сохранить» в форме персонажа.",
         "en": "The rules by which the model keeps THIS character's dynamic memory (which "
               "sections, what to put in them, how brief). The answer format (JSON with "
-              "five sections) is added automatically and is not edited here. {limit} is "
+              "three sections) is added automatically and is not edited here. {limit} is "
               "replaced by the size limit. “Reset to default” brings back the built-in "
               "rules. Applied after “Save” in the character form."},
     "log_dyn_request": {"ru": "ЗАПРОС (динамическая память: {name}) -> {model}",
@@ -688,11 +819,11 @@ _UI = {
               "Other files (JPG, PNG without transparency) will not load."},
     "emotes_tags_hint": {
         "ru": "Под картинкой можно выбрать эмоцию — тогда после реплики персонажа "
-              "приложение покажет подходящую (галка «Эмотикон по эмоции реплики» в "
-              "Настройках). «—» — без подписи.",
+              "приложение покажет подходящую (галка «Следить за эмоциями» на "
+              "вкладке «Сцена»). «—» — без подписи.",
         "en": "Pick an emotion under a picture — after the character's line the app "
-              "will show a matching one (the “Emoticon by the emotion of the line” box in "
-              "Settings). “—” means no label."},
+              "will show a matching one (the “Track emotions” box on the "
+              "“Scene” tab). “—” means no label."},
     "log_emotion_req": {"ru": "ЭМОЦИЯ реплики - запрос ({name})",
                         "en": "EMOTION of the line - request ({name})"},
     "log_emotion_resp": {"ru": "ЭМОЦИЯ реплики - ответ ({name})",

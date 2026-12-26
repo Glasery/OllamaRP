@@ -375,7 +375,21 @@ class PresetEditDialog(_ModalToplevel):
         self._stg_box = ctk.CTkFrame(frame, fg_color="transparent")
         self._stg_anchor = ctk.CTkFrame(frame, fg_color="transparent", height=1)
         self._stg_anchor.pack(fill="x")
-        top = ctk.CTkFrame(self._stg_box, fg_color="transparent")
+        # у «Диалога» / «Группы» этап считается в ответах, у «Истории» - в абзацах:
+        # показываем поля одного вида, сразу того, из которого открыли окно
+        m = self.master
+        while m is not None and not hasattr(m, "mode_value"):
+            m = m.master
+        self._stg_view = "story" if getattr(m, "mode_value", "") == "story" else "dialogue"
+        vrow = ctk.CTkFrame(self._stg_box, fg_color="transparent")
+        vrow.pack(fill="x", pady=(0, PAD_TIGHT))
+        ctk.CTkLabel(vrow, text=t("stg_view_label")).pack(side="left", padx=(0, PAD_TIGHT))
+        self._stg_view_labels = {k: t(f"stg_view_{k}") for k in ("dialogue", "story")}
+        self._stg_view_seg = ctk.CTkSegmentedButton(
+            vrow, values=list(self._stg_view_labels.values()), command=self._stg_view_changed)
+        self._stg_view_seg.set(self._stg_view_labels[self._stg_view])
+        self._stg_view_seg.pack(side="left")
+        self._stg_top = top = ctk.CTkFrame(self._stg_box, fg_color="transparent")
         top.pack(fill="x")
         ctk.CTkLabel(top, text=t("stg_mode_label")).pack(side="left", padx=(0, PAD_TIGHT))
         self._stg_mode_labels = {"append": t("stg_mode_append"), "replace": t("stg_mode_replace")}
@@ -398,6 +412,11 @@ class PresetEditDialog(_ModalToplevel):
             self._stg_box.pack(fill="x", after=self._stg_anchor)
         else:
             self._stg_box.pack_forget()
+
+    def _stg_view_changed(self, label):
+        self._stg_harvest()
+        self._stg_view = next(k for k, v in self._stg_view_labels.items() if v == label)
+        self._stg_render()
 
     def _stg_mode_changed(self, label):
         self._stg_harvest()
@@ -431,12 +450,15 @@ class PresetEditDialog(_ModalToplevel):
             d = self._stg_data[i]
             d["title"] = w["title"].get().strip()
             d["desc"] = w["desc"].get("1.0", "end").strip()
-            d["min"] = w["min"].get().strip()
+            for k in ("min", "paras", "regen"):
+                if k in w:
+                    d[k] = w[k].get().strip()
             if "cond" in w:
                 d["cond"] = w["cond"].get("1.0", "end").strip()
                 d["check"] = bool(w["check"].get())
             if "max" in w:
                 d["max"] = w["max"].get().strip()
+            if "on_max" in w and w["on_max"].get() != w["on_max_was"]:
                 lbl = w["on_max"].get()
                 d["on_max"] = next((k for k in self._ON_MAX_KEYS
                                     if t(f"stg_onmax_{k}") == lbl), "advance")
@@ -446,12 +468,20 @@ class PresetEditDialog(_ModalToplevel):
             child.destroy()
         self._stg_rows = []
         replace = self._stg_mode == "replace"
-        self._stg_hint.configure(text=t("stg_hint_replace" if replace else "stg_hint_append"))
+        story = self._stg_view == "story"
+        if story:                               # «дополняют / заменяют» - только про диалог
+            self._stg_top.pack_forget()
+        else:
+            self._stg_top.pack(fill="x", before=self._stg_hint)
+        self._stg_hint.configure(text=t("stg_hint_story" if story else
+                                        "stg_hint_replace" if replace else "stg_hint_append"))
         n = len(self._stg_data)
         for i, raw in enumerate(self._stg_data):
             d = scenario_stages.clean_stage(raw)
             d["min"] = raw.get("min", d["min"])
             d["max"] = raw.get("max", d["max"])
+            for k in ("paras", "regen"):
+                d[k] = raw.get(k, d[k])
             box = ctk.CTkFrame(self._stg_list, border_width=1, border_color="gray40")
             box.pack(fill="x", pady=(PAD_TIGHT, 0))
             head = ctk.CTkFrame(box, fg_color="transparent")
@@ -475,16 +505,20 @@ class PresetEditDialog(_ModalToplevel):
             w["desc"] = ctk.CTkTextbox(body, height=70, wrap="word")
             w["desc"].insert("1.0", d["desc"])
             w["desc"].pack(fill="x")
-            if replace:
-                ctk.CTkLabel(body, text=t("stg_cond"), anchor="w").pack(fill="x", pady=(PAD_TIGHT, 0))
+            if replace or story:
+                ctk.CTkLabel(body, text=t("stg_cond_story" if story else "stg_cond"), anchor="w").pack(fill="x", pady=(PAD_TIGHT, 0))
                 w["cond"] = ctk.CTkTextbox(body, height=50, wrap="word")
                 w["cond"].insert("1.0", d["cond"])
                 w["cond"].pack(fill="x")
                 w["check"] = tk.BooleanVar(value=d["check"])
-                ctk.CTkCheckBox(body, text=t("stg_check"), variable=w["check"],
+                ctk.CTkCheckBox(body, text=t("stg_check_story" if story else "stg_check"), variable=w["check"],
                                 command=self._stg_check_changed).pack(anchor="w", pady=(PAD_TIGHT, 0))
             nums = ctk.CTkFrame(body, fg_color="transparent")
             nums.pack(fill="x", pady=(PAD_TIGHT, 0))
+            if story:
+                self._stg_story_fields(body, nums, w, d)
+                self._stg_rows.append(w)
+                continue
             checked = replace and d["check"]
             min_lbl = ("stg_min" if checked else "stg_min_nocheck") if replace else "stg_after"
             ctk.CTkLabel(nums, text=t(min_lbl)).pack(side="left")
@@ -501,12 +535,28 @@ class PresetEditDialog(_ModalToplevel):
                 ctk.CTkLabel(row, text=t("stg_onmax")).pack(side="left", padx=(0, PAD_TIGHT))
                 w["on_max"] = ctk.CTkOptionMenu(
                     row, width=170, values=[t(f"stg_onmax_{k}") for k in self._ON_MAX_KEYS])
-                w["on_max"].set(t(f"stg_onmax_{d['on_max']}"))
+                w["on_max_was"] = t(f"stg_onmax_{d['on_max']}")
+                w["on_max"].set(w["on_max_was"])
                 w["on_max"].pack(side="left")
             self._stg_rows.append(w)
         if not n:
             ctk.CTkLabel(self._stg_list, text=t("stg_empty"), text_color="gray",
                          anchor="w").pack(fill="x", pady=(PAD_TIGHT, 0))
+
+    def _stg_story_fields(self, body, nums, w, d):
+        """Поля этапа для «Истории»: минимум абзацев и сколько раз дописывать."""
+        for key, empty in (("paras", (0, "0", "")), ("regen", (None, ""))):
+            ctk.CTkLabel(nums, text=t(f"stg_{key}")).pack(side="left")
+            w[key] = ctk.CTkEntry(nums, width=54, placeholder_text=t("stg_auto"))
+            if d[key] not in empty:
+                w[key].insert(0, str(d[key]))
+            w[key].pack(side="left", padx=(PAD_TIGHT, PAD))
+        ctk.CTkLabel(body, text=t("stg_onmax_story"), anchor="w").pack(fill="x", pady=(PAD_TIGHT, 0))
+        # «остаться» без предела в рассказе не бывает: после дописываний это та же пауза
+        w["on_max"] = ctk.CTkOptionMenu(body, width=170, values=[t("stg_onmax_advance"), t("stg_onmax_pause")])
+        w["on_max_was"] = t("stg_onmax_advance" if d["on_max"] == "advance" else "stg_onmax_pause")
+        w["on_max"].set(w["on_max_was"])
+        w["on_max"].pack(anchor="w")
 
     def _stages_to_save(self):
         self._stg_harvest()

@@ -224,6 +224,16 @@ THINK_TIMEOUT_DEFAULT = 60
 EMOTES_MODES = ("all", "companion", "hidden")
 
 
+CHAT_FONT_DEFAULT, CHAT_FONT_MIN, CHAT_FONT_MAX = 13, 10, 26
+
+
+def clamp_chat_font(v) -> int:
+    """Размер шрифта чата; пусто / мусор -> обычный."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return CHAT_FONT_DEFAULT
+    return max(CHAT_FONT_MIN, min(CHAT_FONT_MAX, int(v)))
+
+
 @dataclass
 class InferenceConfig:
     """
@@ -270,6 +280,7 @@ class InferenceConfig:
     dyn_memory_limit: Optional[int] = DYN_MEMORY_LIMIT  # предел динамической памяти, симв.
     last_model: str = ""                # UI: последняя выбранная модель (список моделей)
     use_model_params: bool = True       # брать семплинг из model_params.json для модели, если есть
+    chat_font: int = 13                 # UI: размер шрифта чата и полей ввода
     ignore_char_models: bool = False    # UI: всегда модель из главного меню (Character.model не в счёт)
 
     # какие поля идут в payload["options"] (остальное - верхний уровень)
@@ -361,6 +372,7 @@ class InferenceConfig:
             last_model=d.get("last_model") if isinstance(d.get("last_model"), str) else "",
             use_model_params=(d.get("use_model_params") if isinstance(d.get("use_model_params"), bool)
                               else True),
+            chat_font=clamp_chat_font(d.get("chat_font")),
             ignore_char_models=d.get("ignore_char_models") is True,
         )
 

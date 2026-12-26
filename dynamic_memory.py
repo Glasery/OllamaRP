@@ -4,12 +4,14 @@
 самом пресете персонажа (`Character.dyn_memory`), подставляется в его блок
 системного промпта и переживает отдельные диалоги.
 
-Память СТРУКТУРИРОВАНА - пять фиксированных разделов (SECTIONS):
-    relationships  - Изменения отношений
-    appearance     - Изменения внешности
-    personality    - Изменения характера
-    key_events     - Важные события (долговременные)
-    recent_events  - Недавние события (короткоживущие)
+Память СТРУКТУРИРОВАНА - три фиксированных раздела (SECTIONS):
+    relationships  - Отношения
+    character      - Изменения персонажа (внешность, привычки, взгляды, цели)
+    key_events     - Важные события и факты
+Раньше разделов было пять (внешность и характер врозь, «Недавние события»
+отдельно): модель писала одно и то же в несколько разделов и засоряла их
+сиюминутным настроением. Старые заголовки понимаются (_ALIASES): их пункты
+переходят в новые разделы.
 
 Почему так. Когда память переписывалась свободным текстом, за сотни реплик
 структура «уплывала». Теперь:
@@ -46,23 +48,28 @@ DYN_NEW_MAX_ITEMS = 8          # сколько необработанных с�
 DYN_MIN_NEW = 2                # авто-обновление - когда накопилось не меньше стольких новых
                                # сводок памяти диалога (т.е. в 2 раза реже, чем после каждой)
 REWRITE_AT = 0.8               # память заполнена на столько от предела -> полная перезапись (сжатие)
+FULL_GOAL = 0.6                # ...до такой доли предела (иначе сжатие повторялось бы каждый раз)
 MAX_REMOVE_RATIO = 0.3         # дельта-режим: за раз можно удалить не больше этой доли пунктов
-RECENT_MAX_ITEMS = 6           # «Недавние события» - не больше стольких пунктов
 SHRINK_GUARD_FROM = 600        # короче текущая память - защиту от «усыхания» не применяем
 SHRINK_GUARD_RATIO = 0.4       # новый текст < 40 % старого - подозрительно...
 SHRINK_GUARD_FULL = 0.9        # ...если только старая не была почти у предела (тогда сжатие ожидаемо)
 
-SECTIONS = ("relationships", "appearance", "personality", "key_events", "recent_events")
+SECTIONS = ("relationships", "character", "key_events")
 TITLES = {
-    "ru": {"relationships": "Изменения отношений", "appearance": "Изменения внешности",
-           "personality": "Изменения характера", "key_events": "Важные события",
-           "recent_events": "Недавние события"},
-    "en": {"relationships": "Relationship changes", "appearance": "Appearance changes",
-           "personality": "Personality changes", "key_events": "Key events",
-           "recent_events": "Recent events"},
+    "ru": {"relationships": "Отношения", "character": "Изменения персонажа",
+           "key_events": "Важные события и факты"},
+    "en": {"relationships": "Relationships", "character": "Character changes",
+           "key_events": "Key events and facts"},
 }
 # для разбора заголовков: любые из названий (RU/EN) и ключей, без регистра
-_ALIASES = {}
+_ALIASES = {
+    # прежние пять разделов
+    "изменения отношений": "relationships", "relationship changes": "relationships",
+    "изменения внешности": "character", "appearance changes": "character", "appearance": "character",
+    "изменения характера": "character", "personality changes": "character", "personality": "character",
+    "важные события": "key_events", "key events": "key_events",
+    "недавние события": "key_events", "recent events": "key_events", "recent_events": "key_events",
+}
 for _lang_titles in TITLES.values():
     for _k, _v in _lang_titles.items():
         _ALIASES[_v.lower()] = _k
@@ -85,8 +92,8 @@ NO_CHANGES = "НЕТ_ИЗМЕНЕНИЙ"          # запасной текст�
 _NO_CHANGES_RE = re.compile(
     r"^\W*(НЕТ[_\s-]*ИЗМЕНЕНИЙ|NO[_\s-]*CHANGES?)\W*$", re.IGNORECASE)
 
-# Схема ДЕЛЬТА-режима: раздел-список = НОВЫЕ пункты (кроме recent_events - он
-# заменяется целиком), remove = номера пунктов памяти, которые удалить.
+# Схема ДЕЛЬТА-режима: раздел-список = НОВЫЕ пункты, remove = номера пунктов
+# памяти, которые удалить.
 DYN_DELTA_SCHEMA = {
     "type": "object",
     "properties": {
@@ -100,85 +107,79 @@ DYN_DELTA_SCHEMA = {
 
 # ---- промпт: ПРАВИЛА (редактируются пользователем) + ФОРМАТ (фиксированный) ----
 DYN_RULES = (
-    "Ты ведёшь «динамическую память» персонажа ролевой игры: краткую запись "
-    "САМОГО ВАЖНОГО о том, что с персонажем произошло и как он изменился. Тебе "
-    "дают текущую память и новые события диалога.\n"
-    "Разделы памяти:\n"
-    "- relationships — как изменились отношения персонажа с другими (с кем и как: "
-    "сблизились, поссорились, стали доверять, появилась вражда, обещания и долги);\n"
-    "- appearance — изменения внешности (шрамы, причёска, одежда, состояние тела);\n"
-    "- personality — изменения характера, взглядов, привычек, целей и страхов;\n"
-    "- key_events — важные долговременные события, которые персонаж помнит и которые "
-    "влияют на дальнейший сюжет (тайны, решения, потери, достижения, незакрытые линии);\n"
-    "- recent_events — ТОЛЬКО самые недавние события (не больше {recent} коротких "
-    "пунктов). Когда событие устарело: если оно важно надолго — перенеси его в "
-    "key_events (или в нужный раздел), иначе удали.\n"
-    "Правила: пиши кратко, одним коротким предложением на пункт, только факты, без "
-    "вступлений и домыслов. Сохраняй важное из старой памяти, объединяй повторы, "
-    "убирай устаревшее и мелочи. Не выдумывай того, чего не было в событиях. "
-    "Если в новых событиях нет ничего важного для истории персонажа (обычный "
-    "разговор, мелочи) — поставь important_changes=false. Общий объём памяти — не "
-    "более {limit} символов; если места не хватает, сокращай самое мелкое и старое."
+    "Ты ведёшь долговременную память персонажа ролевой игры: то, что он будет "
+    "помнить и через месяц, в других сценах. Тебе дают текущую память и новые "
+    "события.\n"
+    "Разделы:\n"
+    "- relationships — что прочно изменилось между персонажем и другими людьми: "
+    "сблизились, поссорились, простил, стал доверять, вражда, долг;\n"
+    "- character — что прочно изменилось в самом персонаже: внешность и шрамы, "
+    "привычки, взгляды, цели, страхи;\n"
+    "- key_events — важные события и факты: подарки, обещания и сроки, условные "
+    "слова и их смысл, тайны, потери, открытия, незаконченные дела, а также раны и "
+    "шрамы главного героя: где именно и отчего.\n"
+    "Правила: один пункт — одно короткое предложение; имена, названия и дни "
+    "переписывай точно. Каждый факт записывай ОДИН раз, в один самый подходящий "
+    "раздел. Ничего не додумывай.\n"
+    "Не записывай: настроение и чувства на эту минуту; где персонажи сейчас и что "
+    "делают; ход ссоры и подробности интимной сцены; то, что уже есть в памяти. "
+    "Если нового важного нет (обычный разговор, мелочи) — important_changes=false. "
+    "Объём всей памяти — не более {limit} символов."
 )
 DYN_RULES_EN = (
-    "You keep the “dynamic memory” of a roleplay character: a brief record of "
-    "ONLY THE MOST IMPORTANT things that happened to the character and how they "
-    "changed. You are given the current memory and new events of the dialogue.\n"
-    "Memory sections:\n"
-    "- relationships — how the character's relationships with others changed (with "
-    "whom and how: grew closer, quarrelled, came to trust, new enmity, promises and "
-    "debts);\n"
-    "- appearance — changes in appearance (scars, hairstyle, clothes, bodily state);\n"
-    "- personality — changes in character, views, habits, goals and fears;\n"
-    "- key_events — important long-term events the character remembers and that "
-    "affect the plot (secrets, decisions, losses, achievements, open threads);\n"
-    "- recent_events — ONLY the most recent events (at most {recent} short items). "
-    "When an event gets stale: if it matters long-term, move it to key_events (or the "
-    "proper section), otherwise drop it.\n"
-    "Rules: be brief, one short sentence per item, facts only, no preamble or "
-    "speculation. Keep what matters from the old memory, merge repetition, drop "
-    "outdated items and trivia. Do not invent anything absent from the events. If "
-    "the new events contain nothing important for the character's story (ordinary "
-    "talk, trivia) — set important_changes=false. The whole memory must stay within "
-    "{limit} characters; when short of space, shorten the smallest and oldest first."
+    "You keep the long-term memory of a roleplay character: what they will still "
+    "remember a month later, in other scenes. You are given the current memory and "
+    "new events.\n"
+    "Sections:\n"
+    "- relationships — what lastingly changed between the character and other "
+    "people: grew closer, quarrelled, forgave, came to trust, enmity, debt;\n"
+    "- character — what lastingly changed in the character: appearance and scars, "
+    "habits, views, goals, fears;\n"
+    "- key_events — important events and facts: gifts, promises and deadlines, code "
+    "words and their meaning, secrets, losses, discoveries, unfinished business, and "
+    "also the wounds and scars of the protagonist: where exactly and from what.\n"
+    "Rules: one item is one short sentence; copy names, titles and days exactly. "
+    "Record each fact ONCE, in the single most suitable section. Do not invent "
+    "anything.\n"
+    "Do not record: the mood and feelings of the moment; where the characters are "
+    "now and what they are doing; the course of a quarrel or details of an intimate "
+    "scene; anything already in the memory. If there is nothing new of importance "
+    "(ordinary talk, trivia) — important_changes=false. The whole memory must stay "
+    "within {limit} characters."
 )
+_KEYS_SPEC = ("{\"important_changes\": true|false, \"relationships\": [%(s)s], "
+              "\"character\": [%(s)s], \"key_events\": [%(s)s]")
 _FORMAT_SPEC = (
     "\n\nФормат ответа — ТОЛЬКО JSON-объект без пояснений и без markdown: "
-    "{\"important_changes\": true|false, \"relationships\": [строки], "
-    "\"appearance\": [строки], \"personality\": [строки], \"key_events\": [строки], "
-    "\"recent_events\": [строки]}. Всегда выводи ПОЛНУЮ обновлённую память "
-    "(все разделы целиком, а не только новое); пустой раздел — пустой список."
+    + _KEYS_SPEC % {"s": "строки"} + "}. Выводи ПОЛНУЮ обновлённую память: "
+    "старые пункты вместе с новыми. Память почти заполнена, поэтому обязательно "
+    "СОЖМИ её до {goal} символов или меньше: слей близкие пункты в один, убери "
+    "мелочи, выполненное и устаревшее; имена, шрамы, тайны, обещания и условные "
+    "слова не теряй."
 )
 _FORMAT_SPEC_EN = (
     "\n\nAnswer format — ONLY a JSON object with no explanations and no markdown: "
-    "{\"important_changes\": true|false, \"relationships\": [strings], "
-    "\"appearance\": [strings], \"personality\": [strings], \"key_events\": [strings], "
-    "\"recent_events\": [strings]}. Always output the FULL updated memory (every "
-    "section in full, not only the new items); an empty section is an empty list."
+    + _KEYS_SPEC % {"s": "strings"} + "}. Output the FULL updated memory: the "
+    "old items together with the new ones. The memory is almost full, so you must "
+    "CONDENSE it to {goal} characters or less: merge related items into one, drop "
+    "trivia, finished and outdated items; do not lose names, scars, secrets, "
+    "promises and code words."
 )
-
-
 _FORMAT_SPEC_DELTA = (
     "\n\nФормат ответа — ТОЛЬКО JSON-объект без пояснений и без markdown: "
-    "{\"important_changes\": true|false, \"relationships\": [строки], "
-    "\"appearance\": [строки], \"personality\": [строки], \"key_events\": [строки], "
-    "\"recent_events\": [строки], \"remove\": [числа]}. Выводи ТОЛЬКО ИЗМЕНЕНИЯ, "
-    "а не всю память: в relationships, appearance, personality и key_events — только "
-    "НОВЫЕ пункты (то, чего ещё нет в памяти); в recent_events — полный обновлённый "
-    "список недавних событий (пустой список — оставить как есть); в remove — номера [N] пунктов текущей памяти, которые "
-    "устарели, дублируются или перенесены в другой раздел (не удаляй важное). Пустой "
-    "список — ничего не добавлять/удалять."
+    + _KEYS_SPEC % {"s": "строки"} + ", \"remove\": [числа]}. Выводи ТОЛЬКО "
+    "ИЗМЕНЕНИЯ, а не всю память: в разделах — только НОВЫЕ пункты, которых ещё "
+    "нет в памяти (обычно 1-7 на все разделы); в remove — номера [N] пунктов, "
+    "которые из-за новых событий стали неверны, выполнены или повторяются. "
+    "Пустой список — ничего не добавлять/удалять."
 )
 _FORMAT_SPEC_DELTA_EN = (
     "\n\nAnswer format — ONLY a JSON object with no explanations and no markdown: "
-    "{\"important_changes\": true|false, \"relationships\": [strings], "
-    "\"appearance\": [strings], \"personality\": [strings], \"key_events\": [strings], "
-    "\"recent_events\": [strings], \"remove\": [numbers]}. Output ONLY THE CHANGES, "
-    "not the whole memory: in relationships, appearance, personality and key_events "
-    "put only NEW items (things not in the memory yet); in recent_events the full "
-    "updated list of recent events (an empty list keeps them as they are); in remove the numbers [N] of current memory items "
-    "that are stale, duplicated or moved to another section (do not remove what "
-    "matters). An empty list means nothing to add/remove."
+    + _KEYS_SPEC % {"s": "strings"} + ", \"remove\": [numbers]}. Output ONLY THE "
+    "CHANGES, not the whole memory: in the sections put only NEW items that are not "
+    "in the memory yet (usually 1-7 in all sections together); in remove the "
+    "numbers [N] of items that the new events made wrong, fulfilled or duplicated. "
+    "An empty list means nothing to add/remove."
 )
 
 
@@ -271,12 +272,10 @@ def normalize_text(text: str, lang: str = "ru", limit: int = DYN_MEMORY_LIMIT) -
 
 
 def fit_sections(sections: dict, limit: int = DYN_MEMORY_LIMIT, lang: str = "ru") -> dict:
-    """Уложить память в `limit` символов (в отрисованном виде). Сначала
-    «Недавние события» режутся до RECENT_MAX_ITEMS (остаются последние), затем,
-    пока не влезает, у самого ОБЪЁМНОГО раздела отбрасывается самый старый
-    (первый) пункт; последний пункт, если и он не лезет, обрезается по слову."""
+    """Уложить память в `limit` символов (в отрисованном виде): пока не
+    влезает, у самого ОБЪЁМНОГО раздела отбрасывается самый старый (первый)
+    пункт; последний пункт, если и он не лезет, обрезается по слову."""
     secs = {k: _dedupe((sections or {}).get(k) or []) for k in SECTIONS}
-    secs["recent_events"] = secs["recent_events"][-RECENT_MAX_ITEMS:]
     if limit <= 0:
         return secs
     while len(render(secs, lang)) > limit:
@@ -303,8 +302,8 @@ def fit_sections(sections: dict, limit: int = DYN_MEMORY_LIMIT, lang: str = "ru"
 # ------------------------------------------------------------------- запрос ----
 # Два режима запроса (выбирает choose_mode):
 #   "delta" (обычный, БЫСТРЫЙ) - модель получает память с номерами пунктов и
-#       возвращает ТОЛЬКО изменения: новые пункты по разделам, новый список
-#       «Недавних» и номера устаревших пунктов (remove). Вывод - десятки-сотни
+#       возвращает ТОЛЬКО изменения: новые пункты по разделам и номера
+#       устаревших пунктов (remove). Вывод - десятки-сотни
 #       токенов вместо переписывания всей памяти (раньше до ~3000 токенов на
 #       каждое обновление - именно это и было долго);
 #   "full" (редкий) - полная перезапись: когда память заполнена на
@@ -317,9 +316,8 @@ def choose_mode(current: str, limit: int = DYN_MEMORY_LIMIT, lang: str = "ru") -
 
 
 def numbered_text(sections: dict, lang: str = "ru"):
-    """Память для промпта дельта-режима: пункты всех разделов, КРОМЕ «Недавних»,
-    с КОРОТКИМИ сквозными номерами [1], [2]... (по ним модель указывает, что
-    удалить). «Недавние» не нумеруются - они заменяются списком целиком.
+    """Память для промпта дельта-режима: пункты всех разделов с КОРОТКИМИ
+    сквозными номерами [1], [2]... (по ним модель указывает, что удалить).
     -> (текст, {номер: (раздел, индекс)})."""
     titles = TITLES["en" if _is_en(lang) else "ru"]
     ids, lines, n = {}, [], 0
@@ -329,19 +327,63 @@ def numbered_text(sections: dict, lang: str = "ru"):
             continue
         lines.append(f"{titles[k]}:")
         for i, it in enumerate(items):
-            if k == "recent_events":
-                lines.append(f"- {it}")
-            else:
-                n += 1
-                ids[n] = (k, i)
-                lines.append(f"[{n}] {it}")
+            n += 1
+            ids[n] = (k, i)
+            lines.append(f"[{n}] {it}")
     return "\n".join(lines), ids
+
+
+_QUOTED_RE = re.compile(r"[«\"“]([^»\"”\n]{2,40})[»\"”]")
+_WORD_RE = re.compile(r"[A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё\-]+")
+_DAYS_RE = re.compile(r"\b(понедельник\w*|вторник\w*|сред[ауы]|четверг\w*|пятниц\w*|суббот\w*|"
+                      r"воскресень\w*|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b",
+                      re.IGNORECASE)
+KEY_TERMS_MAX = 14
+
+
+def _stem5(w: str) -> str:
+    return w.lower().replace("ё", "е")[:5]
+
+
+def key_terms(new_events: list, current: str = "", skip_names=()) -> list:
+    """Названия из новых событий, которые легко потерять: слова в кавычках, имена
+    собственные (с большой буквы не в начале предложения), дни недели. Без того,
+    что уже есть в памяти, и без имён самих участников. Только код, без модели:
+    подсказка обновлению «проверь, не забыл ли ты это»."""
+    have = {_stem5(w) for w in _WORD_RE.findall(current or "")}
+    # имена участников - в любом падеже («Ярна», «Ярне», «Ярны»)
+    skip = [w.lower()[:max(3, len(w) - 1)] for n in skip_names for w in _WORD_RE.findall(n or "")]
+    out, seen = [], set()
+
+    def add(term, key):
+        if (key in seen or key in have or len(out) >= KEY_TERMS_MAX
+                or any(term.lower().lstrip("«").startswith(p) for p in skip)):
+            return
+        seen.add(key)
+        out.append(term)
+    text = "\n".join(e for e in (new_events or []) if e)
+    for m in _QUOTED_RE.finditer(text):
+        q = m.group(1).strip()
+        add(f"«{q}»", _stem5(q))
+    for m in _DAYS_RE.finditer(text):
+        add(m.group(1).lower(), _stem5(m.group(1)))
+    # начало «предложения» - и после двоеточия / тире / скобки / маркера списка
+    for sent in re.split(r"(?<=[.!?…:;(])\s+|\s[-—–•]\s|\n+", text):
+        words = list(_WORD_RE.finditer(sent))
+        for w in words[1:]:
+            v = w.group(0)
+            if v[0].isupper() and not v.isupper():
+                add(v, _stem5(v))
+    return out
 
 
 def build_messages(char_name: str, protagonist_name: str, current: str,
                    new_events: list, limit: int = DYN_MEMORY_LIMIT,
-                   lang: str = "ru", rules: str = "", mode: str = "full") -> list:
-    """messages для скрытого запроса. `current` - текущий текст памяти (любой
+                   lang: str = "ru", rules: str = "", mode: str = "full",
+                   checklist: bool = True) -> list:
+    """messages для скрытого запроса. `checklist` - подсказка «проверь эти
+    названия» (`key_terms`): на стенде tools/dyn_memory_bench.py сохранность
+    фактов 88 % против 67 % без неё. `current` - текущий текст памяти (любой
     вид: разберётся parse_text); `new_events` - новые сводки памяти диалога
     (берётся не больше DYN_NEW_MAX_ITEMS последних). `rules` - свои правила
     (промпт персонажа); пусто -> стандартные. Формат ответа добавляется ВСЕГДА
@@ -359,8 +401,18 @@ def build_messages(char_name: str, protagonist_name: str, current: str,
         cur_text = json.dumps({k: cur[k] for k in SECTIONS}, ensure_ascii=False, indent=1)
         spec = _FORMAT_SPEC_EN if en else _FORMAT_SPEC
     base = (rules or "").strip() or default_rules(lang)
-    system = (base.replace("{limit}", str(limit)).replace("{recent}", str(RECENT_MAX_ITEMS))
-              + spec)
+    spec = spec.replace("{goal}", str(int(limit * FULL_GOAL)))
+    # {recent} было в прежних правилах - могло остаться в своём промпте персонажа
+    system = base.replace("{limit}", str(limit)).replace("{recent}", "6") + spec
+    terms = (key_terms(new_events[-DYN_NEW_MAX_ITEMS:] if new_events else [], current,
+                       (char_name, protagonist_name)) if checklist else [])
+    if terms:
+        events += ("\n\n" + ("Names and words from these events - check each one: if it matters "
+                              "later (a name, a place, a promise, a code word), it must be in the "
+                              "memory, written exactly: " if en else
+                              "Названия и слова из этих событий - проверь каждое: если оно важно на "
+                              "будущее (имя, место, обещание, условное слово), оно должно быть в "
+                              "памяти, записанное точно: ") + ", ".join(terms) + ".")
     if en:
         who = (f"Character: “{char_name or 'unnamed'}”."
                + (f" The protagonist (the player) is “{protagonist_name}”."
@@ -384,7 +436,7 @@ def apply_delta(cur: dict, obj: dict, lang: str = "ru") -> dict:
     """Применить ответ дельта-режима к текущей памяти (cur - разделы).
     `remove` - номера из numbered_text (не больше MAX_REMOVE_RATIO пунктов за
     раз: защита от модели, «стирающей» память); раздел-список = НОВЫЕ пункты,
-    добавляются в конец; `recent_events` заменяются списком целиком (пустой - без изменений)."""
+    добавляются в конец."""
     secs = {k: list(_dedupe(cur.get(k) or [])) for k in SECTIONS}
     _text, ids = numbered_text(secs, lang)
     drop = set()
@@ -398,8 +450,7 @@ def apply_delta(cur: dict, obj: dict, lang: str = "ru") -> dict:
     if len(drop) > max_drop:                          # слишком много - игнорируем лишнее
         drop = set(sorted(drop)[:max_drop])
     for k in SECTIONS:
-        if k != "recent_events":
-            secs[k] = [it for i, it in enumerate(secs[k]) if (k, i) not in drop]
+        secs[k] = [it for i, it in enumerate(secs[k]) if (k, i) not in drop]
     for k in SECTIONS:
         v = obj.get(k)
         if isinstance(v, str) and v.strip():
@@ -407,11 +458,7 @@ def apply_delta(cur: dict, obj: dict, lang: str = "ru") -> dict:
         if not isinstance(v, list):
             continue
         items = [x for x in v if isinstance(x, (str, int, float)) and not isinstance(x, bool)]
-        if k == "recent_events":
-            if items:                                  # пустой список = «как было»
-                secs[k] = items
-        else:
-            secs[k] = secs[k] + items
+        secs[k] = secs[k] + items
     return {k: _dedupe(v) for k, v in secs.items()}
 
 
