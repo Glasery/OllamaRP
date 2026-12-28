@@ -3273,10 +3273,12 @@ def test_model_catalog_data():
     # сжатая 26B для 16 ГБ ОЗУ: настройки как у 12B Q4_K_M и размышления выключены
     import model_catalog_ui as ui
     import model_params as mp
-    small = next(m for m in mc.MODELS if m["tag"].endswith(":IQ4_XS"))
+    small = next(m for m in mc.MODELS if m["tag"].endswith("Final-i1-GGUF:IQ4_XS"))
     assert "≈" not in ui.timing_text(small) and "15" in ui.timing_text(small)
     assert mp.lookup(small["tag"])["params"] == mp.lookup("hf.co/ReadyArt/Omega-Arsenal-12B-GGUF:Q4_K_M")["params"]
     assert mp.think_locked(small["tag"])
+    orion = next(m["tag"] for m in mc.MODELS if "/Orion-" in m["tag"])                # у Orion - как у её Q6_K
+    assert mp.lookup(orion)["params"] == mp.lookup(orion.replace("IQ4_XS", "Q6_K"))["params"] and mp.think_locked(orion)
     assert mc.page_url("hf.co/a/B-GGUF:Q4_K_M") == "https://huggingface.co/a/B-GGUF"
     assert mc.is_installed("hf.co/A/B:Q4", ["HF.co/a/b:q4"]) and not mc.is_installed("hf.co/A/B:Q4", ["hf.co/A/B:Q6"])
     assert mc.enough_space(10, 13) and not mc.enough_space(10, 12.9) and mc.enough_space(10, None)

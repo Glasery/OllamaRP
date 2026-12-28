@@ -341,7 +341,9 @@ Reasoning. Повторы **не одинаковые**: уже с первог�
 [Omega-Arsenal 12B Q4](https://huggingface.co/ReadyArt/Omega-Arsenal-12B-GGUF)
 (7,4 ГБ) и ещё не проверенная сжатая
 [26B IQ4_XS](https://huggingface.co/mradermacher/Omega-Arsenal-26B-A4B-Final-i1-GGUF)
-(13,9 ГБ; вручную: `ollama pull hf.co/mradermacher/Omega-Arsenal-26B-A4B-Final-i1-GGUF:IQ4_XS`))
+(13,9 ГБ; вручную: `ollama pull hf.co/mradermacher/Omega-Arsenal-26B-A4B-Final-i1-GGUF:IQ4_XS`),
+а также такая же сжатая [Orion 26B](https://huggingface.co/mradermacher/Orion-26B-A4B-v1.1-i1-GGUF)
+(13,9 ГБ; `ollama pull hf.co/mradermacher/Orion-26B-A4B-v1.1-i1-GGUF:IQ4_XS`))
 и **«Запустить cmd»**
 (открывает системную командную строку и окно-шпаргалку по командам Ollama
 — `ollama list` / `pull` / `run` / `ps` / `rm` / `show` … с пояснениями и

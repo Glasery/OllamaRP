@@ -58,6 +58,15 @@ MODELS = [
               "en": "A compressed 26B for computers with 16 GB of RAM and an 8 GB video card. It is a "
                     "tight fit: close the browser and other programs. If it is slow, take "
                     "Omega-Arsenal 12B · Q4."}},
+    {"tag": "hf.co/mradermacher/Orion-26B-A4B-v1.1-i1-GGUF:IQ4_XS",
+     "name": "Orion 26B v1.1 · IQ4_XS", "group": "ok",
+     "size_gb": 13.9, "ram_gb": 15.3, "reply_s": None, "tps": None, "memory_s": None,
+     "desc": {"ru": "Другая ролевая модель того же размера, что Arsenal 26B, в сжатой версии для "
+                    "16 ГБ ОЗУ и видеокарты на 8 ГБ. Помещается впритык: закройте браузер и "
+                    "другие программы.",
+              "en": "Another roleplay model of the same size as Arsenal 26B, compressed for 16 GB of "
+                    "RAM and an 8 GB video card. It is a tight fit: close the browser and other "
+                    "programs."}},
     {"tag": "hf.co/ReadyArt/Omega-Arsenal-12B-GGUF:Q5_K_M",
      "name": "Omega-Arsenal 12B · Q5", "group": "ok",
      "size_gb": 8.6, "ram_gb": 10.1, "reply_s": 16, "tps": 21, "memory_s": 115,

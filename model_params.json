@@ -143,6 +143,23 @@
    "think_lock": true,
    "think_note": "как у Arsenal 12B (тоже Gemma 4)"
   },
+  "hf.co/mradermacher/Orion-26B-A4B-v1.1-i1-GGUF:IQ4_XS": {
+   "name": "Orion-26B-A4B v1.1 IQ4_XS (без размышлений)",
+   "key": "orion_26b_iq4xs",
+   "verified": false,
+   "source": "параметры Q6_K той же модели (набор default); своего прогона на стенде ещё нет",
+   "params": {
+    "temperature": 0.75,
+    "top_p": 0.9,
+    "top_k": 40,
+    "min_p": 0.08,
+    "repeat_penalty": 1.05,
+    "repeat_last_n": 64
+   },
+   "think": false,
+   "think_lock": true,
+   "think_note": "как у Arsenal 26B (тоже Gemma 4)"
+  },
   "hf.co/mradermacher/Orion-26B-A4B-v1.1-i1-GGUF:Q6_K": {
    "name": "Orion-26B-A4B v1.1 Q6 (без размышлений)",
    "key": "orion_26b_q6",

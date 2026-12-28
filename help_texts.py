@@ -231,7 +231,7 @@ _HELP_RU = [
           "27–32B — 18–22 ГБ, 70B — 40+ ГБ. Плюс запас под контекст."),
     ("li", "6 ГБ (GTX 1060, RTX 2060, RTX 3050): модели 7–8B в Q4."),
     ("li", "8 ГБ (RTX 3060 Ti, RTX 4060): 7–9B свободно, 12–14B в Q4 впритык. "
-           "При 16 ГБ ОЗУ можно попробовать Omega-Arsenal 26B · IQ4_XS из «Скачать модели»."),
+           "При 16 ГБ ОЗУ можно попробовать Omega-Arsenal 26B или Orion 26B (обе IQ4_XS) из «Скачать модели»."),
     ("li", "12 ГБ (RTX 3060 12G, RTX 4070): 12–14B комфортно, контекст "
            "побольше."),
     ("li", "16 ГБ (RTX 4060 Ti 16G, RTX 4070 Ti Super): 14B с большим "
@@ -298,7 +298,7 @@ _HELP_EN = [
           "context."),
     ("li", "6 GB (GTX 1060, RTX 2060, RTX 3050): 7–8B models at Q4."),
     ("li", "8 GB (RTX 3060 Ti, RTX 4060): 7–9B comfortably, 12–14B at Q4 "
-           "tight. With 16 GB of RAM you can try Omega-Arsenal 26B · IQ4_XS from “Download models”."),
+           "tight. With 16 GB of RAM you can try Omega-Arsenal 26B or Orion 26B (both IQ4_XS) from “Download models”."),
     ("li", "12 GB (RTX 3060 12G, RTX 4070): 12–14B comfortably, a larger "
            "context."),
     ("li", "16 GB (RTX 4060 Ti 16G, RTX 4070 Ti Super): 14B with a large "
