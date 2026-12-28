@@ -3311,6 +3311,15 @@ def test_pull_model_stream():
                 raise AssertionError("ждали OllamaError: " + text)
 
 
+def test_first_reply_timeout():
+    """Начала ответа ждём 5 минут (долгая первая загрузка), соединения - 10 с."""
+    import ollama_client as oc
+    line = json.dumps({"message": {"content": "Да"}, "done": True}).encode("utf-8")
+    with mock.patch("ollama_client.requests.post", return_value=_FakeResp([line])) as post:
+        assert "".join(oc.chat_stream("m", [{"role": "user", "content": "?"}])) == "Да"
+    assert post.call_args[1]["timeout"] == (10, 300)
+
+
 def test_model_downloads_state():
     """Скачивание живёт отдельно от окна: одно за раз, итог приходит через _poll."""
     import time

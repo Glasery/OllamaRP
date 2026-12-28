@@ -24,6 +24,12 @@ class OllamaError(Exception):
     pass
 
 
+# Сколько секунд ждать НАЧАЛА ответа: сюда входит загрузка модели с диска. После
+# обновления Ollama первая загрузка 26B Q6 заняла 94 с и ещё больше 25 с читался
+# запрос - прежних 120 с не хватило.
+FIRST_REPLY_TIMEOUT = 300
+
+
 class OllamaThinkTimeoutError(OllamaError):
     """Модель слишком долго РАЗМЫШЛЯЕТ: токены размышления идут (поэтому таймер
     «молчания» не срабатывает), но ответ так и не начался за `think_timeout`
@@ -438,7 +444,7 @@ def chat_stream(model: str, messages: list, options: "Optional[dict]" = None,
 
     try:
         resp = requests.post(f"{OLLAMA_URL}/api/chat", json=payload,
-                             stream=True, timeout=120)
+                             stream=True, timeout=(10, FIRST_REPLY_TIMEOUT))
     except requests.exceptions.RequestException as e:
         raise OllamaError("Не удалось связаться с Ollama во время генерации ответа.") from e
 
